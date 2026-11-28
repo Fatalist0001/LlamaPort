@@ -20,12 +20,23 @@ android {
     }
 
     signingConfigs {
+        // Sign every build with the modern APK signature schemes. Some vendor
+        // installers misreport a debug/v2-only package as "not signed"; v3
+        // covers current devices and v2 covers everything down to Android 7.
+        getByName("debug").apply {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         if (keystorePropsFile.exists()) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
                 storePassword = keystoreProps.getProperty("storePassword")
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -89,6 +100,12 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Pure JVM tests for the cloud layer (wire format, SSE decoding, capability
+    // negotiation, provider store). The Android SDK stubs org.json, so the real
+    // implementation is added for the test runtime only.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
