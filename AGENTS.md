@@ -22,20 +22,46 @@ OpenAI-совместимые провайдеры. UI — собственна�
 |---|---|
 | `scripts/gradle.sh :app:compileDebugKotlin` | быстрая проверка компиляции |
 | `scripts/gradle.sh :app:testDebugUnitTest` | unit-тесты (пока только cloud-слой, pure JVM) |
-| `scripts/build-apk.sh` | debug APK → `LlamaPort-debug.apk` в корне |
-| `scripts/build-release.sh` | подписанный release APK → `LlamaPort-release.apk` |
+| `scripts/build-test.sh` | **тестовая сборка для устройства** → `LlamaPort-release-debugsigned.apk` |
+| `scripts/build-apk.sh` | debug APK → `LlamaPort-debug.apk` (только для отладки; для тестов не нужен) |
+| `scripts/build-release.sh` | подписанный release APK → `LlamaPort-release.apk` (для раздачи) |
 | `scripts/build-native.sh` | кросс-сборка llama.cpp под arm64 |
-| `scripts/test-device.sh` | поставить debug APK на устройство с моделью, снять скриншот |
+| `scripts/test-device.sh` | поставить APK на устройство с моделью, снять скриншот |
 
-- `SKIP_NATIVE=1 scripts/build-apk.sh` — не пересобирать нативную часть
+- `SKIP_NATIVE=1` перед любой сборкой — не пересобирать нативную часть
   (меняется редко; результат лежит в `app/src/main/jniLibs/`, в git не входит).
+
+### Тестируем только на `LlamaPort-release-debugsigned.apk`
+
+Ручная проверка UI/прокрутки/анимаций — **всегда** на этой сборке
+(`scripts/build-test.sh`): это release-код (R8, AOT-оптимизация) с debug-подписью.
+Она ставится поверх debug-сборок без потери данных приложения.
+
+**Debug-сборка (`LlamaPort-debug.apk`) для тестов не годится**: нет R8 и
+оптимизации, JIT, отладочные проверки Compose. На одном и том же чате и скрипте
+свайпов она даёт в 7–10 раз больше «дёрганых» кадров, то есть ложные выводы о
+производительности:
+
+| Сборка | Janky frames | 90-й перц. | 99-й перц. | Slow UI thread |
+|---|---|---|---|---|
+| debug | 8–9% (16–19% холодная) | 11–13 мс | 29–42 мс | 43–45 |
+| release (тот же код) | 0.8–1.3% | 9 мс | 11–14 мс | 4–6 |
+
+Поэтому debug нужен только для логов/отладчика; любые выводы «лагает» делаются
+на release-коде. Если после релизной сборки прокрутка всё равно тормозит —
+значит проблема настоящая, и смотреть надо на UI-поток (GPU в этом приложении
+не является узким местом: 99-й перцентиль GPU — 7 мс в обоих случаях).
+
 - Компиляция и тесты обязательны перед сдачей любых изменений; UI-тестовой
   инфраструктуры нет — изменения интерфейса проверяются сборкой + ручным
   прогоном на устройстве (`scripts/test-device.sh`).
-- Подпись: два канала — debug (`LlamaPort-debug.apk`,
-  `LlamaPort-release-debugsigned.apk`) и release (`LlamaPort-release*.apk`).
-  Данные приложения сохраняются только при обновлении APK **той же подписью**;
-  смешивать каналы нельзя. APK-файлы в корне — артефакты, в git не входят.
+- Подпись: debug-ключ (`LlamaPort-debug.apk`,
+  `LlamaPort-release-debugsigned.apk`) и официальный release-ключ
+  (`LlamaPort-release.apk`, `LlamaPort-release-official.apk`). Данные приложения
+  сохраняются только при обновлении APK **той же подписью**: обе debug-подписанные
+  сборки взаимозаменяемы, официальный release ставится только поверх
+  официального (иначе — удаление приложения и потеря чатов/моделей).
+  APK-файлы в корне — артефакты, в git не входят.
 
 ## Карта кода
 
@@ -43,7 +69,7 @@ OpenAI-совместимые провайдеры. UI — собственна�
 
 - `MainActivity.kt` — точка входа.
 - `ChatScreen.kt` — корень UI: `LlamaPortApp` (Scaffold, drawer, шторки,
-  поле ввода, робот-док), `StatusStrip`, `ChatInputBar`, `SessionRow`.
+  поле ввода), `StatusStrip`, `ChatInputBar`, `SessionRow`.
 - `HomeChrome.kt` — топ-бар, drawer, пустой экран с роботом-героем,
   `robotStateFor()` (мэппинг UiState → настроение робота).
 - `ChatViewModel.kt` — `UiState` (StateFlow), `StreamingAnswer` (вне UiState!),
@@ -64,8 +90,10 @@ OpenAI-совместимые провайдеры. UI — собственна�
   - `components/` — `Obsidian.kt` (кнопки, теги, `DisclosureChevron` и др.),
     `SilverPulse`, `Progress`;
   - `robot/` — `AsciiRobot` (пиксельный робот: сетка из AppIcons.Robot,
-    тикер ~20 fps, каталог поз в `RobotPerformance`), `RobotStage`,
-    `RobotDock` (робот-спутник в чате), `RobotDemo` (скрытое демо, long-press);
+    тикер ~20 fps, каталог поз в `RobotPerformance`), `RobotStage` (сцена
+    героя на домашнем экране), `RobotDemo` (скрытое демо, long-press).
+    В чате анимированный робот — `LiveMessageRobot` в `ui/chat/Messages.kt`,
+    только у последнего ответа ассистента;
   - `chat/` — `Messages.kt` (баблы, markdown, блоки инструментов),
     `Markdown.kt`;
   - `models/`, `settings/` — шторки выбора модели и настроек.
@@ -104,6 +132,7 @@ OpenAI-совместимые провайдеры. UI — собственна�
 - У облачных провайдеров нет нативного function calling — протокол вызовов
   тот же текстовый (маркеры), поэтому качество чейнинга зависит от
   инструкций в промпте.
-- `robotStateFor` покрывает и героя, и drawer, и док — менять аккуратно.
+- `robotStateFor` покрывает героя домашнего экрана, drawer и мини-робота в
+  чате — менять аккуратно.
 - Модели и сессии лежат в приватной папке приложения (`files/`); удаление
   приложения или смена подписи канала их стирает.
