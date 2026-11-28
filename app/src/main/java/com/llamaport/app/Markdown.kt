@@ -134,13 +134,17 @@ private fun MdBlockView(
 ) {
     when (block) {
         is MdBlock.Paragraph -> Text(
-            text = inlineMarkdown(block.text, palette),
+            // Parsing inline styles builds an AnnotatedString, which is not
+            // free. Remember it per block: a recomposition of the surrounding
+            // message (and scrolling a long history recomposes items) must not
+            // re-parse markdown nor force the text to lay out again.
+            text = remember(block.text, palette) { inlineMarkdown(block.text, palette) },
             style = bodyStyle,
             color = contentColor,
         )
 
         is MdBlock.Heading -> Text(
-            text = inlineMarkdown(block.text, palette),
+            text = remember(block.text, palette) { inlineMarkdown(block.text, palette) },
             style = when (block.level) {
                 1 -> MaterialTheme.typography.titleLarge
                 2 -> MaterialTheme.typography.titleMedium
@@ -164,47 +168,54 @@ private fun MdBlockView(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = inlineMarkdown(block.text, palette),
+                text = remember(block.text, palette) { inlineMarkdown(block.text, palette) },
                 style = bodyStyle,
                 color = palette.textSecondary,
                 modifier = Modifier.weight(1f),
             )
         }
 
-        is MdBlock.ListBlock -> Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            block.items.forEachIndexed { itemIndex, item ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    if (block.ordered) {
-                        Text(
-                            "${itemIndex + 1}.",
-                            style = MonoSmall.copy(fontSize = 11.sp, color = palette.silverDim),
-                            modifier = Modifier
-                                .width(24.dp)
-                                .padding(top = 3.dp),
-                        )
-                    } else {
-                        Box(
-                            Modifier
-                                .width(18.dp)
-                                .padding(top = 9.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
+        is MdBlock.ListBlock -> {
+            // One pass for the whole list: parses each item once and reuses the
+            // result while the block stays in composition.
+            val items = remember(block.items, palette) {
+                block.items.map { inlineMarkdown(it, palette) }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items.forEachIndexed { itemIndex, annotated ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        if (block.ordered) {
+                            Text(
+                                "${itemIndex + 1}.",
+                                style = MonoSmall.copy(fontSize = 11.sp, color = palette.silverDim),
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .padding(top = 3.dp),
+                            )
+                        } else {
                             Box(
                                 Modifier
-                                    .width(7.dp)
-                                    .height(1.5.dp)
-                                    .background(palette.silverDim.copy(alpha = 0.8f)),
-                            )
+                                    .width(18.dp)
+                                    .padding(top = 9.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Box(
+                                    Modifier
+                                        .width(7.dp)
+                                        .height(1.5.dp)
+                                        .background(palette.silverDim.copy(alpha = 0.8f)),
+                                )
+                            }
                         }
+                        Text(
+                            text = annotated,
+                            style = bodyStyle,
+                            color = contentColor,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    Text(
-                        text = inlineMarkdown(item, palette),
-                        style = bodyStyle,
-                        color = contentColor,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
         }

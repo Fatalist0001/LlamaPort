@@ -85,6 +85,13 @@ private const val IDLE_TICK_MS = 120L
 /** One slow breathing cycle in ticks (about 2.5 s at 50 ms per tick). */
 private const val BREATH_TICKS = 50
 
+/**
+ * The logo grid rasterized once per process and shared by every robot
+ * instance: a chat robot can be disposed and re-composed while scrolling, and
+ * rasterization must not repeat for each appearance.
+ */
+private var sharedRobotGrid: RobotGrid? = null
+
 /** A measured glyph plus its tight ink bounds inside the layout box. */
 private class Glyph(val layout: TextLayoutResult, val bounds: Rect)
 
@@ -119,7 +126,12 @@ fun AsciiRobot(
 ) {
     val reduced = LocalReducedMotion.current
     val painter = rememberVectorPainter(AppIcons.Robot)
-    val grid = remember(painter) { RobotGrid.rasterize(painter) }
+    // Rasterizing the logo (supersampled draw + pixel map read) is not cheap,
+    // and a chat robot lives inside a lazy item that is disposed and recomposed
+    // again while scrolling. Keep one process-wide grid, like the avatars do.
+    val grid = remember(painter) {
+        sharedRobotGrid ?: RobotGrid.rasterize(painter).also { sharedRobotGrid = it }
+    }
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current

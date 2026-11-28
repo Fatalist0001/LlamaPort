@@ -4,8 +4,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,8 +12,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -56,9 +52,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -73,7 +71,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +86,7 @@ import com.llamaport.app.MessageMetrics
 import com.llamaport.app.StreamingAnswer
 import com.llamaport.app.ThinkingParts
 import com.llamaport.app.UiState
+import com.llamaport.app.robotStateFor
 import com.llamaport.app.splitThinking
 import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.ui.components.Eyebrow
@@ -102,7 +100,9 @@ import com.llamaport.app.ui.motion.disclosureEnter
 import com.llamaport.app.ui.motion.disclosureExit
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.pressable
-import com.llamaport.app.ui.robot.RobotAvatar
+import com.llamaport.app.ui.robot.AsciiRobot
+import com.llamaport.app.ui.robot.RobotState
+import com.llamaport.app.ui.robot.rememberLoadFill
 import com.llamaport.app.ui.theme.ChatBubbleShape
 import com.llamaport.app.ui.theme.CodeShape
 import com.llamaport.app.ui.theme.EyebrowStyle
@@ -114,19 +114,43 @@ import com.llamaport.app.ui.theme.PillShape
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * The chat message stream.
+ *
+ * Takes only stable, narrowly-scoped parameters instead of the whole [UiState]:
+ * the parent recomposes on every status/progress/input change, and an unstable
+ * `UiState` parameter would invalidate this list (and every visible bubble)
+ * along with it. Now a prompt-progress tick or a keystroke leaves the list
+ * composable skipped entirely.
+ */
 @Composable
-internal fun MessageList(state: UiState, live: StreamingAnswer) {
+internal fun MessageList(
+    messages: List<ChatMessage>,
+    live: StreamingAnswer,
+    activeSessionId: String?,
+    scrollRequest: Int,
+    robotState: RobotState,
+    loadingModel: Boolean,
+    onRobotLongPress: () -> Unit,
+) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var autoFollow by remember { mutableStateOf(true) }
-    var programmatic by remember { mutableStateOf(false) }
+    // Kept as raw state, never delegated with `by`: reading a delegate in the
+    // composition body would recompose this list (and every visible bubble) on
+    // each scroll start/stop. Effects read `.value`, the jump button observes
+    // it internally so only that button redraws.
+    val autoFollow = remember { mutableStateOf(true) }
+    val programmatic = remember { mutableStateOf(false) }
 
     suspend fun jumpToBottom() {
-        if (state.messages.isEmpty()) return
-        programmatic = true
+        if (messages.isEmpty()) return
+        programmatic.value = true
         try {
             // While a long answer streams in, its item is taller than the
             // viewport. Re-aligning the item every token (scrollToItem, then a
@@ -135,31 +159,31 @@ internal fun MessageList(state: UiState, live: StreamingAnswer) {
             // just follow the growing edge by the missing pixels instead.
             val info = listState.layoutInfo
             val tail = info.visibleItemsInfo.lastOrNull()
-            if (tail == null || tail.index != state.messages.lastIndex) {
-                listState.scrollToItem(state.messages.lastIndex)
+            if (tail == null || tail.index != messages.lastIndex) {
+                listState.scrollToItem(messages.lastIndex)
             }
             val end = listState.layoutInfo.visibleItemsInfo.lastOrNull() ?: return
             val delta = (end.offset + end.size) - listState.layoutInfo.viewportEndOffset
             if (delta > 0) listState.scrollBy(delta.toFloat())
         } finally {
-            programmatic = false
+            programmatic.value = false
         }
     }
 
-    LaunchedEffect(state.activeSessionId, state.scrollRequest) {
-        autoFollow = true
-        if (state.messages.isNotEmpty()) {
+    LaunchedEffect(activeSessionId, scrollRequest) {
+        autoFollow.value = true
+        if (messages.isNotEmpty()) {
             withFrameNanos { }
             jumpToBottom()
         }
     }
 
     LaunchedEffect(
-        state.messages.size,
+        messages.size,
         // When the live speed line appears, bring it into view as well.
-        state.messages.lastOrNull()?.metrics != null,
+        messages.lastOrNull()?.metrics != null,
     ) {
-        if (autoFollow && state.messages.isNotEmpty()) {
+        if (autoFollow.value && messages.isNotEmpty()) {
             withFrameNanos { }
             jumpToBottom()
         }
@@ -171,7 +195,7 @@ internal fun MessageList(state: UiState, live: StreamingAnswer) {
     LaunchedEffect(live) {
         snapshotFlow { live.revision }
             .collect {
-                if (autoFollow && live.messageId != 0L) {
+                if (autoFollow.value && live.messageId != 0L) {
                     withFrameNanos { }
                     jumpToBottom()
                 }
@@ -181,15 +205,18 @@ internal fun MessageList(state: UiState, live: StreamingAnswer) {
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
             .collect { (scrolling, canForward) ->
-                if (scrolling && !programmatic) {
-                    autoFollow = !canForward
+                if (scrolling && !programmatic.value) {
+                    autoFollow.value = !canForward
                 } else if (!scrolling && !canForward) {
-                    autoFollow = true
+                    autoFollow.value = true
                 }
             }
     }
 
     val palette = ObsidianTheme.palette
+    val lastAssistantId = remember(messages) {
+        messages.lastOrNull { it.role == "assistant" && !it.isError }?.id
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
@@ -197,62 +224,71 @@ internal fun MessageList(state: UiState, live: StreamingAnswer) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(state.messages, key = { it.id }) { message ->
-                PopIn { MessageBubble(message, live) }
+            items(
+                items = messages,
+                key = { it.id },
+                // Helps the lazy list reuse slots between message kinds.
+                contentType = { it.role },
+            ) { message ->
+                MessageBubble(
+                    message = message,
+                    live = live,
+                    showRobot = message.id == lastAssistantId,
+                    robotState = robotState,
+                    loadingModel = loadingModel,
+                    listState = listState,
+                    onRobotLongPress = onRobotLongPress,
+                )
             }
         }
-        if (!autoFollow) {
-            ObsidianIconButton(
-                icon = AppIcons.ArrowDown,
-                contentDescription = "Вниз",
-                onClick = {
-                    autoFollow = true
-                    scope.launch { jumpToBottom() }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(14.dp),
-                container = palette.card,
-                borderColor = palette.hairline,
-                tint = palette.silver,
-                size = 42.dp,
-                iconSize = 20.dp,
-            )
-        }
-    }
-}
-
-/** Messages pop in with a spring: fade + slight scale-up. */
-@Composable
-private fun PopIn(content: @Composable () -> Unit) {
-    val reduced = LocalReducedMotion.current
-    val progress = remember { Animatable(if (reduced) 0f else 0f) }
-    LaunchedEffect(Unit) {
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = if (reduced) {
-                tween(durationMillis = MotionTokens.Durations.FADE_REDUCED)
-            } else {
-                MotionTokens.Springs.Pop
+        JumpToLatestButton(
+            autoFollow = autoFollow,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(14.dp),
+            onClick = {
+                autoFollow.value = true
+                scope.launch { jumpToBottom() }
             },
         )
     }
-    Box(
-        Modifier.graphicsLayer {
-            alpha = progress.value.coerceIn(0f, 1f)
-            if (!reduced) {
-                val scale = 0.92f + 0.08f * progress.value
-                scaleX = scale
-                scaleY = scale
-            }
-        },
-    ) {
-        content()
-    }
+}
+
+/**
+ * "Jump to the latest message" affordance. Reads the auto-follow flag inside
+ * its own scope so the list itself never recomposes when the flag flips.
+ */
+@Composable
+private fun JumpToLatestButton(
+    autoFollow: MutableState<Boolean>,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    if (autoFollow.value) return
+    val palette = ObsidianTheme.palette
+    ObsidianIconButton(
+        icon = AppIcons.ArrowDown,
+        contentDescription = "Вниз",
+        onClick = onClick,
+        modifier = modifier,
+        container = palette.card,
+        borderColor = palette.hairline,
+        tint = palette.silver,
+        size = 42.dp,
+        iconSize = 20.dp,
+    )
 }
 
 @Composable
-private fun MessageBubble(message: ChatMessage, live: StreamingAnswer) {
+private fun MessageBubble(
+    message: ChatMessage,
+    live: StreamingAnswer,
+    showRobot: Boolean,
+    robotState: RobotState,
+    loadingModel: Boolean,
+    listState: LazyListState,
+    onRobotLongPress: () -> Unit,
+) {
     if (message.role == "tool") {
         ToolCallBlock(message)
         return
@@ -267,7 +303,16 @@ private fun MessageBubble(message: ChatMessage, live: StreamingAnswer) {
     if (isUser) {
         UserBubble(message)
     } else {
-        AssistantMessage(message, parts, live)
+        AssistantMessage(
+            message = message,
+            parts = parts,
+            live = live,
+            showRobot = showRobot,
+            robotState = robotState,
+            loadingModel = loadingModel,
+            listState = listState,
+            onRobotLongPress = onRobotLongPress,
+        )
     }
 }
 
@@ -326,11 +371,19 @@ private fun UserBubble(message: ChatMessage) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AssistantMessage(message: ChatMessage, parts: ThinkingParts, live: StreamingAnswer) {
+private fun AssistantMessage(
+    message: ChatMessage,
+    parts: ThinkingParts,
+    live: StreamingAnswer,
+    showRobot: Boolean,
+    robotState: RobotState,
+    loadingModel: Boolean,
+    listState: LazyListState,
+    onRobotLongPress: () -> Unit,
+) {
     val palette = ObsidianTheme.palette
     val clipboard = LocalClipboardManager.current
     var menuOpen by remember { mutableStateOf(false) }
-    val reduced = LocalReducedMotion.current
     val thinkingLive = message.streaming && parts.answer.isEmpty()
     val copyText = parts.answer.ifBlank { message.text }
 
@@ -338,21 +391,15 @@ private fun AssistantMessage(message: ChatMessage, parts: ThinkingParts, live: S
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
     ) {
-        if (!message.isError) {
-            Box(
-                Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(palette.card)
-                    .border(1.dp, palette.hairline, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                RobotAvatar(
-                    size = 21.dp,
-                    thinking = thinkingLive,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
+        if (!message.isError && showRobot) {
+            LiveMessageRobot(
+                robotState = robotState,
+                loadingModel = loadingModel,
+                live = live,
+                listState = listState,
+                onLongPress = onRobotLongPress,
+            )
+            Spacer(Modifier.width(12.dp))
         }
         Box(Modifier.weight(1f)) {
             Column(
@@ -363,19 +410,10 @@ private fun AssistantMessage(message: ChatMessage, parts: ThinkingParts, live: S
                         onClick = {},
                         onLongClick = { menuOpen = true },
                     )
-                    .animateContentSize(
-                        // While tokens stream in, apply size changes instantly:
-                        // a retargeted spring would animate layout every frame.
-                        // The spring stays for the collapse after completion.
-                        animationSpec = when {
-                            message.streaming -> snap<IntSize>()
-                            reduced -> tween<IntSize>(durationMillis = MotionTokens.Durations.FADE_REDUCED)
-                            else -> spring<IntSize>(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            )
-                        },
-                    )
+                    // No animateContentSize: it installs a layout animation
+                    // node on every bubble, which costs a measure pass per item
+                    // and made long histories scroll poorly. The thinking block
+                    // collapses with its own AnimatedVisibility instead.
                     .padding(top = 1.dp, bottom = 2.dp),
             ) {
                 if (!message.isError) {
@@ -476,6 +514,81 @@ private fun AssistantMessage(message: ChatMessage, parts: ThinkingParts, live: S
                 onCopy = { clipboard.setText(AnnotatedString(it)) },
             )
         }
+    }
+}
+
+/**
+ * Animated mini-version of the home hero robot (1.5x the previous 21dp/30dp
+ * avatar), attached exclusively to the latest assistant message.
+ *
+ * The scroll-pause is detected here, inside this one item, from the list state.
+ * Reading it in the list's composition would invalidate every visible bubble
+ * on each gesture start/stop — the main source of scroll jank.
+ */
+@Composable
+private fun LiveMessageRobot(
+    robotState: RobotState,
+    loadingModel: Boolean,
+    live: StreamingAnswer,
+    listState: LazyListState,
+    onLongPress: () -> Unit,
+) {
+    val palette = ObsidianTheme.palette
+    val reduced = LocalReducedMotion.current
+
+    // Freeze the ticker while the list is being dragged or flung: robot frames
+    // must never compete with a scroll frame for the UI thread.
+    var active by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { active = !it }
+    }
+
+    var answerEmpty by remember { mutableStateOf(true) }
+    LaunchedEffect(live) {
+        snapshotFlow { splitThinking(live.text).answer.isEmpty() }
+            .distinctUntilChanged()
+            .collect { answerEmpty = it }
+    }
+    val state =
+        if (robotState == RobotState.Generating && answerEmpty) RobotState.Thinking else robotState
+
+    var pulse by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(live, reduced) {
+        if (reduced) return@LaunchedEffect
+        snapshotFlow { live.revision }.drop(1).collect {
+            pulse = 1f
+            delay(90)
+            pulse = 0.45f
+            delay(90)
+            pulse = 0f
+        }
+    }
+    val mouthPulse = when {
+        reduced && state == RobotState.Generating -> 0.35f
+        else -> pulse
+    }
+
+    val loadFill = rememberLoadFill(loadingModel)
+
+    Box(
+        Modifier
+            .size(45.dp)
+            .clip(CircleShape)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsciiRobot(
+            state = state,
+            size = 32.dp,
+            progress = loadFill,
+            pulse = mouthPulse,
+            active = active,
+            lively = true,
+            onLongPress = onLongPress,
+        )
     }
 }
 
