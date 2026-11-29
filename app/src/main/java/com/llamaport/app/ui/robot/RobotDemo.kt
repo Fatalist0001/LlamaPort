@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,9 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.llamaport.app.ui.components.ObsidianButton
 import com.llamaport.app.ui.components.ObsidianChip
+import com.llamaport.app.ui.glass.LiquidCustomDialog
 import com.llamaport.app.ui.motion.Reveal
 
 /**
@@ -41,17 +40,13 @@ fun RobotDemoDialog(onDismiss: () -> Unit) {
     var pulse by remember { mutableFloatStateOf(0.6f) }
     val demoBus = remember { RobotEventBus() }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 6.dp,
+    LiquidCustomDialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                Modifier
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
                 Text(
                     "AsciiRobot",
                     style = MaterialTheme.typography.titleLarge,
@@ -137,11 +132,10 @@ fun RobotDemoDialog(onDismiss: () -> Unit) {
                 )
 
                 Spacer(Modifier.height(12.dp))
-                ObsidianButton(
-                    text = "Закрыть",
-                    onClick = onDismiss,
-                )
-            }
+            ObsidianButton(
+                text = "Закрыть",
+                onClick = onDismiss,
+            )
         }
     }
 }

@@ -65,12 +65,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import com.llamaport.app.ui.AppIcons
@@ -81,6 +83,11 @@ import com.llamaport.app.ui.components.ObsidianDialogButton
 import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.SilverPulseOverlay
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.glass.LiquidDialog
+import com.llamaport.app.ui.glass.LocalGlassSettings
+import com.llamaport.app.ui.glass.LocalLiquidBackdrop
+import com.llamaport.app.ui.glass.liquidGlass
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.Reveal
@@ -144,17 +151,11 @@ internal fun ModelChip(
     Row(
         modifier = modifier
             .height(48.dp)
+            .liquidGlass(
+                shape = PillShape,
+                fallbackColor = palette.card,
+            )
             .clip(PillShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(palette.card, palette.surface),
-                ),
-            )
-            .border(
-                1.dp,
-                if (state.modelLoaded) palette.silver.copy(alpha = 0.26f) else palette.hairline,
-                PillShape,
-            )
             .pressable(hapticsEnabled = false, onClick = onClick)
             .padding(start = 7.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -215,16 +216,25 @@ internal fun ObsidianTopBar(
     onNewChat: () -> Unit,
 ) {
     val palette = ObsidianTheme.palette
+    val glassEnabled = LocalGlassSettings.current.enabled
     val hasFiles = state.sandboxSummary.fileCount > 0
     Column(
         Modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        palette.background.copy(alpha = 0.99f),
-                        palette.background.copy(alpha = 0.92f),
-                    ),
+                    if (glassEnabled) {
+                        listOf(
+                            palette.background.copy(alpha = 0.52f),
+                            palette.background.copy(alpha = 0.18f),
+                            Color.Transparent,
+                        )
+                    } else {
+                        listOf(
+                            palette.background.copy(alpha = 0.99f),
+                            palette.background.copy(alpha = 0.92f),
+                        )
+                    },
                 ),
             )
             .windowInsetsPadding(WindowInsets.statusBars),
@@ -245,6 +255,7 @@ internal fun ObsidianTopBar(
                 size = 42.dp,
                 iconSize = 19.dp,
                 shape = CircleShape,
+                liquidGlass = true,
             )
             Spacer(Modifier.width(8.dp))
             ModelChip(
@@ -264,6 +275,7 @@ internal fun ObsidianTopBar(
                     size = 42.dp,
                     iconSize = 19.dp,
                     shape = CircleShape,
+                    liquidGlass = true,
                 )
                 if (hasFiles) {
                     Box(
@@ -286,6 +298,7 @@ internal fun ObsidianTopBar(
                 size = 42.dp,
                 iconSize = 20.dp,
                 shape = CircleShape,
+                liquidGlass = true,
             )
             Spacer(Modifier.width(6.dp))
             ObsidianIconButton(
@@ -299,22 +312,25 @@ internal fun ObsidianTopBar(
                 size = 42.dp,
                 iconSize = 20.dp,
                 shape = CircleShape,
+                liquidGlass = true,
             )
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            palette.hairline.copy(alpha = 0f),
-                            palette.hairlineStrong,
-                            palette.hairline.copy(alpha = 0f),
+        if (!glassEnabled) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.hairline.copy(alpha = 0f),
+                                palette.hairlineStrong,
+                                palette.hairline.copy(alpha = 0f),
+                            ),
                         ),
                     ),
-                ),
-        )
+            )
+        }
     }
 }
 
@@ -365,26 +381,50 @@ internal fun AppDrawer(
     val sessionsListState = rememberLazyListState()
     val scrolling by remember { derivedStateOf { sessionsListState.isScrollInProgress } }
 
+    val glassSettings = LocalGlassSettings.current
+    val backdropController = LocalLiquidBackdrop.current
+    androidx.compose.runtime.DisposableEffect(drawerActive, backdropController) {
+        if (drawerActive && backdropController != null) {
+            backdropController.fullScreenOverlayOpen = true
+        }
+        onDispose {
+            if (drawerActive && backdropController != null) {
+                backdropController.fullScreenOverlayOpen = false
+            }
+        }
+    }
+    val drawerShape = remember { RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) }
+    val drawerTintAlpha = kotlin.math.max(
+        glassSettings.tintAlpha + (if (palette.isDark) 0.44f else 0.56f),
+        if (palette.isDark) 0.58f else 0.70f,
+    ).coerceAtMost(0.92f)
+
     ModalDrawerSheet(
         modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth(0.82f),
-        drawerContainerColor = palette.background,
+        drawerContainerColor = Color.Transparent,
         drawerContentColor = palette.textPrimary,
         // A rounded full-height Surface forces the changing LazyColumn into an
-        // 886x2274 offscreen texture; Perfetto showed that texture uploading on
-        // every scroll frame. Keep the sheet rectangular so rows draw directly.
+        // offscreen texture; keep the sheet rectangular and draw the glass panel
+        // on a sibling background Box so LazyColumn rows draw directly.
         drawerShape = RectangleShape,
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(palette.surface, palette.background),
-                    ),
-                ),
-        ) {
+        Box(Modifier.fillMaxSize()) {
+            if (drawerActive) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .liquidGlass(
+                            shape = drawerShape,
+                            tintColor = palette.surface.copy(alpha = drawerTintAlpha),
+                            blurScale = 0.72f,
+                            refractionScale = 0.72f,
+                            fallbackColor = palette.background,
+                            skipLensShader = true,
+                        ),
+                )
+            }
             Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                 DrawerPart(reveal, 0) {
                     Column {
@@ -532,17 +572,16 @@ internal fun AppDrawer(
                                 .fillMaxWidth()
                                 .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
                                 .heightIn(min = 54.dp)
-                                .clip(PillShape)
-                                .background(palette.card)
-                                .border(
-                                    1.dp,
-                                    if (state.sandboxSummary.fileCount > 0) {
-                                        palette.silver.copy(alpha = 0.28f)
+                                .liquidSpecularCard(
+                                    shape = PillShape,
+                                    containerColor = palette.card,
+                                    borderAccent = if (state.sandboxSummary.fileCount > 0) {
+                                        palette.silver.copy(alpha = 0.34f)
                                     } else {
-                                        palette.hairline
+                                        null
                                     },
-                                    PillShape,
                                 )
+                                .clip(PillShape)
                                 .pressable(onClick = onOpenSandbox)
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -596,9 +635,11 @@ internal fun AppDrawer(
                                 .fillMaxWidth()
                                 .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
                                 .heightIn(min = 52.dp)
+                                .liquidSpecularCard(
+                                    shape = PillShape,
+                                    containerColor = palette.card,
+                                )
                                 .clip(PillShape)
-                                .background(palette.card)
-                                .border(1.dp, palette.hairline, PillShape)
                                 .pressable(onClick = onOpenSettings)
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -662,10 +703,8 @@ internal fun AppDrawer(
     }
 
     renaming?.let { session ->
-        AlertDialog(
+        LiquidDialog(
             onDismissRequest = { renaming = null },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = palette.card,
             title = {
                 Text("Переименовать чат", style = MaterialTheme.typography.titleLarge)
             },
@@ -790,6 +829,8 @@ internal fun HomeEmptyState(
     onChooseModel: () -> Unit,
     onSuggestion: (String) -> Unit,
     onOpenRobotDemo: () -> Unit,
+    topPadding: Dp = 0.dp,
+    bottomPadding: Dp = 0.dp,
 ) {
     val palette = ObsidianTheme.palette
     val reduced = LocalReducedMotion.current
@@ -837,8 +878,10 @@ internal fun HomeEmptyState(
                     .fillMaxWidth()
                     .heightIn(min = viewportHeight)
                     .padding(
-                        horizontal = 24.dp,
-                        vertical = if (compact) 10.dp else 20.dp,
+                        start = 24.dp,
+                        end = 24.dp,
+                        top = topPadding + (if (compact) 10.dp else 20.dp),
+                        bottom = bottomPadding + (if (compact) 10.dp else 20.dp),
                     )
                     .graphicsLayer {
                         translationX = if (shake.value in 0.001f..0.999f) {
@@ -954,9 +997,12 @@ private fun QuickActionCard(
     Column(
         modifier = modifier
             .height(if (compact) 82.dp else 88.dp)
+            .liquidSpecularCard(
+                shape = cardShape,
+                containerColor = background,
+                borderAccent = if (pressed) border else null,
+            )
             .clip(cardShape)
-            .background(background)
-            .border(1.dp, border, cardShape)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(),

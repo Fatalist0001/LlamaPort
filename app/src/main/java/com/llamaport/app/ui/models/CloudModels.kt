@@ -87,6 +87,8 @@ import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianSwitch
 import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.glass.LiquidDialog
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.Reveal
@@ -128,17 +130,16 @@ internal fun CloudModelsBlock(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .clip(PillShape)
-                .background(palette.card)
-                .border(
-                    1.dp,
-                    if (expanded || state.activeCloud != null) {
-                        palette.silver.copy(alpha = 0.28f)
+                .liquidSpecularCard(
+                    shape = PillShape,
+                    containerColor = palette.card,
+                    borderAccent = if (expanded || state.activeCloud != null) {
+                        palette.silver.copy(alpha = 0.34f)
                     } else {
-                        palette.hairline
+                        null
                     },
-                    PillShape,
                 )
+                .clip(PillShape)
                 .pressable(onClick = { expanded = !expanded })
                 .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -244,10 +245,8 @@ internal fun CloudModelsBlock(
     }
 
     pendingDelete?.let { provider ->
-        AlertDialog(
+        LiquidDialog(
             onDismissRequest = { pendingDelete = null },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = palette.card,
             title = {
                 Text("Удалить провайдера?", style = MaterialTheme.typography.titleLarge)
             },
@@ -298,9 +297,12 @@ private fun ProviderCard(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
-            .clip(PanelShape)
-            .background(palette.card)
-            .border(1.dp, if (active) palette.silver.copy(alpha = 0.42f) else palette.hairlineStrong, PanelShape),
+            .liquidSpecularCard(
+                shape = PanelShape,
+                containerColor = palette.card,
+                borderAccent = if (active) palette.silver.copy(alpha = 0.48f) else null,
+            )
+            .clip(PanelShape),
     ) {
         Row(
             Modifier
@@ -457,14 +459,17 @@ private fun CloudModelRow(
 ) {
     val palette = ObsidianTheme.palette
     val bg = if (active) palette.silver.copy(alpha = 0.14f) else palette.nested
-    val border = if (active) palette.silver.copy(alpha = 0.55f) else palette.hairlineStrong
+    val border = if (active) palette.silver.copy(alpha = 0.55f) else null
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
+            .liquidSpecularCard(
+                shape = PillShape,
+                containerColor = bg,
+                borderAccent = border,
+            )
             .clip(PillShape)
-            .background(bg)
-            .border(1.dp, border, PillShape)
             .pressable(enabled = enabled, hapticsEnabled = true, onClick = onClick)
             .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

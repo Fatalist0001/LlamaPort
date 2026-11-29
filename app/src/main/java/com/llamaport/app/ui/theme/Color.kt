@@ -94,6 +94,12 @@ data class ObsidianPalette(
     val coreSide: Color,
     val coreEdge: Color,
     val coreGlow: Color,
+    val glassSurface: Color,
+    val glassBorderBright: Color,
+    val glassBorderDim: Color,
+    val glassFallback: Color,
+    val ambientGlowA: Color,
+    val ambientGlowB: Color,
 )
 
 internal val ObsidianDarkPalette = ObsidianPalette(
@@ -130,6 +136,12 @@ internal val ObsidianDarkPalette = ObsidianPalette(
     coreSide = Color(0xFF07080A),
     coreEdge = Color(0xFFC9CCD4),
     coreGlow = Color(0xFF9EA4AF),
+    glassSurface = Color(0xFF1C2028),
+    glassBorderBright = Color(0xFFF1F3F8),
+    glassBorderDim = Color(0xFF313640),
+    glassFallback = Color(0xFF171A1F),
+    ambientGlowA = Color(0xFF8CA0C4),
+    ambientGlowB = Color(0xFFD7D9E0),
 )
 
 internal val ObsidianLightPalette = ObsidianPalette(
@@ -167,4 +179,10 @@ internal val ObsidianLightPalette = ObsidianPalette(
     coreSide = Color(0xFF060708),
     coreEdge = Color(0xFFB9BDC6),
     coreGlow = Color(0xFF7F8590),
+    glassSurface = Color(0xFFFFFFFF),
+    glassBorderBright = Color(0xFFFFFFFF),
+    glassBorderDim = Color(0xFFC8CCD4),
+    glassFallback = Color(0xFFF8F8FA),
+    ambientGlowA = Color(0xFF6A7EA3),
+    ambientGlowB = Color(0xFFB0B8C8),
 )

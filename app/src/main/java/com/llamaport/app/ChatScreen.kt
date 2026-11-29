@@ -38,7 +38,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,25 +61,20 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Create
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -103,7 +100,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -115,6 +114,12 @@ import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.cloud.CloudProviderDraft
 import com.llamaport.app.ui.chat.MessageList
 import com.llamaport.app.ui.chat.decodeSampledBitmap
+import com.llamaport.app.ui.glass.LiquidBottomSheet
+import com.llamaport.app.ui.glass.LiquidDialog
+import com.llamaport.app.ui.glass.LocalGlassSettings
+import com.llamaport.app.ui.glass.ProvideLiquidBackdrop
+import com.llamaport.app.ui.glass.liquidGlass
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.models.ModelsSheet
 import com.llamaport.app.ui.models.ProviderEditorPage
 import com.llamaport.app.ui.robot.RobotDemoDialog
@@ -157,6 +162,8 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     val state by viewModel.state.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     var settingsScreen by remember { mutableStateOf<SettingsScreen?>(null) }
+    var lastSettingsScreen by remember { mutableStateOf(SettingsScreen.Model) }
+    settingsScreen?.let { lastSettingsScreen = it }
     var showModels by remember { mutableStateOf(false) }
     var showSandbox by remember { mutableStateOf(false) }
     var sandboxInitialPath by remember { mutableStateOf<String?>(null) }
@@ -185,7 +192,6 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     var wasGenerating by remember { mutableStateOf(state.generating) }
     var wasLoadingModel by remember { mutableStateOf(state.loadingModel) }
     var lastTypingEmitMs by remember { mutableLongStateOf(0L) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -308,371 +314,385 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
         settingsScreen = destination
     }
 
-    ObsidianBackground(Modifier.fillMaxSize()) {
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        scrimColor = if (palette.isDark) {
-            palette.scrim.copy(alpha = 0.68f)
-        } else {
-            palette.scrim.copy(alpha = 0.32f)
-        },
-        drawerContent = {
-            AppDrawer(
-                state = state,
-                // Drawer content stays composed while closed — pass visibility
-                // so the header robot does not animate offscreen.
-                drawerActive = drawerState.targetValue == DrawerValue.Open ||
-                    drawerState.isAnimationRunning,
-                snackbarHostState = snackbarHostState,
-                onSelectSession = { id ->
-                    viewModel.selectSession(id)
-                    scope.launch { drawerState.close() }
+    val density = LocalDensity.current
+    var topOverlayHeightPx by remember { mutableIntStateOf(0) }
+    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+    val showInputBar = state.modelLoaded || state.messages.isNotEmpty()
+    val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    val topPaddingDp = with(density) { topOverlayHeightPx.toDp() }
+    val bottomPaddingDp = (if (showInputBar) with(density) { bottomBarHeightPx.toDp() } else 0.dp) +
+        maxOf(navBottomDp, imeBottomDp)
+
+    ProvideLiquidBackdrop { backdropModifier, dialogOverlay ->
+        Box(Modifier.fillMaxSize()) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                scrimColor = if (palette.isDark) {
+                    palette.scrim.copy(alpha = 0.62f)
+                } else {
+                    palette.scrim.copy(alpha = 0.30f)
                 },
-                onNewChat = {
-                    scope.launch { drawerState.close() }
-                    onNewChat()
-                },
-                onDeleteSession = { id ->
-                    viewModel.deleteSession(id)
-                    scope.launch {
-                        // One undo level: a newer deletion replaces the pending one.
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val result = snackbarHostState.showSnackbar(
-                            message = "Чат удалён",
-                            actionLabel = "Отменить",
-                            duration = SnackbarDuration.Short,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            viewModel.undoDelete()
-                        } else {
-                            viewModel.clearUndo()
-                        }
-                    }
-                },
-                onRenameSession = viewModel::renameSession,
-                onOpenSandbox = {
-                    scope.launch { drawerState.close() }
-                    openSandboxAt(null)
-                },
-                onOpenSettings = {
-                    scope.launch { drawerState.close() }
-                    onOpenSettings(SettingsScreen.Model)
-                },
-            )
-        },
-    ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                ObsidianTopBar(
-                    state = state,
-                    onMenu = { scope.launch { drawerState.open() } },
-                    onModelClick = onOpenModels,
-                    onSandbox = { openSandboxAt(null) },
-                    onGenerationSettings = { onOpenSettings(SettingsScreen.Generation) },
-                    onNewChat = onNewChat,
-                )
-            },
-            bottomBar = {
-                if (state.modelLoaded || state.messages.isNotEmpty()) {
-                    ChatInputBar(
+                drawerContent = {
+                    AppDrawer(
                         state = state,
-                        onInput = { text ->
-                            viewModel.onInputChange(text)
-                            val now = android.os.SystemClock.uptimeMillis()
-                            if (text.isNotEmpty() && now - lastTypingEmitMs >= 1300L) {
-                                lastTypingEmitMs = now
-                                robotEvents.emit(RobotEvent.UserTyping)
+                        // Drawer content stays composed while closed — pass visibility
+                        // so the header robot does not animate offscreen.
+                        drawerActive = drawerState.targetValue == DrawerValue.Open ||
+                            drawerState.isAnimationRunning,
+                        snackbarHostState = snackbarHostState,
+                        onSelectSession = { id ->
+                            viewModel.selectSession(id)
+                            scope.launch { drawerState.close() }
+                        },
+                        onNewChat = {
+                            scope.launch { drawerState.close() }
+                            onNewChat()
+                        },
+                        onDeleteSession = { id ->
+                            viewModel.deleteSession(id)
+                            scope.launch {
+                                // One undo level: a newer deletion replaces the pending one.
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Чат удалён",
+                                    actionLabel = "Отменить",
+                                    duration = SnackbarDuration.Short,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    viewModel.undoDelete()
+                                } else {
+                                    viewModel.clearUndo()
+                                }
                             }
                         },
-                        onSend = {
-                            robotEvents.emit(RobotEvent.MessageSent)
-                            viewModel.send()
+                        onRenameSession = viewModel::renameSession,
+                        onOpenSandbox = {
+                            scope.launch { drawerState.close() }
+                            openSandboxAt(null)
                         },
-                        onStop = {
-                            stoppedManually = true
-                            robotEvents.emit(RobotEvent.GenerationStopped)
-                            viewModel.stop()
+                        onOpenSettings = {
+                            scope.launch { drawerState.close() }
+                            onOpenSettings(SettingsScreen.Model)
                         },
-                        onAttach = {
-                            mediaPicker.launch(mediaMimeTypes(state))
-                        },
-                        onRemoveAttachment = viewModel::removePendingAttachment,
                     )
-                }
-            },
-        ) { padding ->
-            Column(
-                Modifier
-                    .padding(padding)
-                    .fillMaxSize(),
+                },
             ) {
-                StatusStrip(state, onFreeMemory = viewModel::freeMemory)
-                val promptProgress = state.progress?.takeIf { it.phase == GenerationPhase.PROMPT }
-                when {
-                    state.loadingModel -> ObsidianProgressLine(
-                        progress = null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .height(3.dp),
-                        trackColor = palette.elevated,
-                        accent = palette.silver,
-                    )
-                    promptProgress != null -> ObsidianProgressLine(
-                        progress = if (promptProgress.total > 0) {
-                            promptProgress.processed.toFloat() / promptProgress.total
-                        } else {
-                            0f
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .height(3.dp),
-                        trackColor = palette.elevated,
-                        accent = palette.silver,
-                    )
-                }
+                Box(Modifier.fillMaxSize()) {
+                    // Layer 0 (recorded into shared backdropLayer): background + edge-to-edge content
+                    // scrolling underneath the floating Liquid Glass bars.
+                    Box(Modifier.fillMaxSize().then(backdropModifier)) {
+                        ObsidianBackground(Modifier.fillMaxSize()) {
+                            if (state.messages.isEmpty()) {
+                                HomeEmptyState(
+                                    state = state,
+                                    shakeTick = emptyShakeTick,
+                                    robotEvents = robotEvents,
+                                    onChooseModel = onOpenModels,
+                                    onSuggestion = { suggestion ->
+                                        robotEvents.emit(RobotEvent.UserTyping)
+                                        viewModel.onInputChange(suggestion)
+                                    },
+                                    onOpenRobotDemo = openRobotDemo,
+                                    topPadding = topPaddingDp,
+                                    bottomPadding = bottomPaddingDp,
+                                )
+                            } else {
+                                MessageList(
+                                    messages = state.messages,
+                                    live = viewModel.live,
+                                    activeSessionId = state.activeSessionId,
+                                    scrollRequest = state.scrollRequest,
+                                    robotState = robotStateFor(state),
+                                    loadingModel = state.loadingModel,
+                                    robotEvents = robotEvents,
+                                    onRobotLongPress = openRobotDemo,
+                                    onOpenSandbox = openSandboxAt,
+                                    topPadding = topPaddingDp,
+                                    bottomPadding = bottomPaddingDp,
+                                )
+                            }
+                        }
+                    }
 
-                if (state.serviceDead) {
-                    Row(
+                    // Layer 1 (floating above backdropLayer): TopBar, status pill, progress, service alert.
+                    Column(
                         Modifier
+                            .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .clip(MaterialTheme.shapes.small)
-                            .background(palette.error.copy(alpha = 0.10f))
-                            .border(1.dp, palette.error.copy(alpha = 0.30f), MaterialTheme.shapes.small)
-                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .onSizeChanged { topOverlayHeightPx = it.height },
                     ) {
-                        StateDot(color = palette.error, size = 6.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Процесс инференса остановлен",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = palette.textPrimary,
+                        ObsidianTopBar(
+                            state = state,
+                            onMenu = { scope.launch { drawerState.open() } },
+                            onModelClick = onOpenModels,
+                            onSandbox = { openSandboxAt(null) },
+                            onGenerationSettings = { onOpenSettings(SettingsScreen.Generation) },
+                            onNewChat = onNewChat,
+                        )
+                        StatusStrip(state, onFreeMemory = viewModel::freeMemory)
+                        val promptProgress = state.progress?.takeIf { it.phase == GenerationPhase.PROMPT }
+                        when {
+                            state.loadingModel -> ObsidianProgressLine(
+                                progress = null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                                    .height(3.dp),
+                                trackColor = palette.elevated.copy(alpha = 0.65f),
+                                accent = palette.silver,
                             )
-                            Text(
-                                "Модель выгружена. Можно загрузить её снова.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textSecondary,
+                            promptProgress != null -> ObsidianProgressLine(
+                                progress = if (promptProgress.total > 0) {
+                                    promptProgress.processed.toFloat() / promptProgress.total
+                                } else {
+                                    0f
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                                    .height(3.dp),
+                                trackColor = palette.elevated.copy(alpha = 0.65f),
+                                accent = palette.silver,
                             )
                         }
-                        val reloadEnabled = state.modelName != null && !state.loadingModel
-                        Box(
-                            Modifier
-                                .heightIn(min = 38.dp)
-                                .graphicsLayer { alpha = if (reloadEnabled) 1f else 0.4f }
-                                .clip(PillShape)
-                                .background(palette.nested)
-                                .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
-                                .pressable(enabled = reloadEnabled, onClick = viewModel::reloadModel)
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "Перезапустить",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.silver,
-                                fontWeight = FontWeight.Medium,
+
+                        if (state.serviceDead) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .liquidGlass(
+                                        shape = MaterialTheme.shapes.medium,
+                                        tintColor = palette.error.copy(alpha = 0.16f),
+                                        fallbackColor = palette.card,
+                                    )
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                StateDot(color = palette.error, size = 6.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Процесс инференса остановлен",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.textPrimary,
+                                    )
+                                    Text(
+                                        "Модель выгружена. Можно загрузить её снова.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.textSecondary,
+                                    )
+                                }
+                                val reloadEnabled = state.modelName != null && !state.loadingModel
+                                Box(
+                                    Modifier
+                                        .heightIn(min = 38.dp)
+                                        .graphicsLayer { alpha = if (reloadEnabled) 1f else 0.4f }
+                                        .liquidSpecularCard(
+                                            shape = PillShape,
+                                            containerColor = palette.nested,
+                                            borderAccent = palette.silver.copy(alpha = 0.35f),
+                                        )
+                                        .clip(PillShape)
+                                        .pressable(enabled = reloadEnabled, onClick = viewModel::reloadModel)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        "Перезапустить",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.silver,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer 1 bottom: Snackbar + floating ChatInputBar.
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .imePadding(),
+                    ) {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                        if (showInputBar) {
+                            ChatInputBar(
+                                state = state,
+                                modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
+                                onInput = { text ->
+                                    viewModel.onInputChange(text)
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    if (text.isNotEmpty() && now - lastTypingEmitMs >= 1300L) {
+                                        lastTypingEmitMs = now
+                                        robotEvents.emit(RobotEvent.UserTyping)
+                                    }
+                                },
+                                onSend = {
+                                    robotEvents.emit(RobotEvent.MessageSent)
+                                    viewModel.send()
+                                },
+                                onStop = {
+                                    stoppedManually = true
+                                    robotEvents.emit(RobotEvent.GenerationStopped)
+                                    viewModel.stop()
+                                },
+                                onAttach = {
+                                    mediaPicker.launch(mediaMimeTypes(state))
+                                },
+                                onRemoveAttachment = viewModel::removePendingAttachment,
                             )
                         }
                     }
                 }
+            }
 
-                if (state.messages.isEmpty()) {
-                    HomeEmptyState(
+            LiquidBottomSheet(
+                visible = showModels,
+                onDismissRequest = {
+                    // While the provider form is open, the first dismiss returns to
+                    // the list; the second one closes the sheet.
+                    if (providerDraft != null) {
+                        providerDraft = null
+                        viewModel.clearCloudEditor()
+                    } else {
+                        showModels = false
+                        sheetLoadName = null
+                    }
+                },
+            ) {
+                val draft = providerDraft
+                if (draft == null) {
+                    ModelsSheet(
                         state = state,
-                        shakeTick = emptyShakeTick,
-                        robotEvents = robotEvents,
-                        onChooseModel = onOpenModels,
-                        onSuggestion = { suggestion ->
-                            robotEvents.emit(RobotEvent.UserTyping)
-                            viewModel.onInputChange(suggestion)
+                        onPick = { picker.launch(arrayOf("*/*")) },
+                        onLoad = { file ->
+                            sheetLoadName = file.name
+                            viewModel.loadModel(file)
                         },
-                        onOpenRobotDemo = openRobotDemo,
+                        onDelete = viewModel::deleteModel,
+                        onUnload = viewModel::unloadModel,
+                        onMmproj = viewModel::matchedMmproj,
+                        onSelectCloud = { providerId, modelId ->
+                            sheetLoadName = modelId
+                            viewModel.selectCloudModel(providerId, modelId)
+                        },
+                        onAddProvider = {
+                            viewModel.clearCloudEditor()
+                            providerDraft = CloudProviderDraft()
+                        },
+                        onEditProvider = { provider ->
+                            viewModel.clearCloudEditor()
+                            providerDraft = CloudProviderDraft(
+                                id = provider.id,
+                                name = provider.name,
+                                baseUrl = provider.baseUrl,
+                                apiKey = provider.apiKey,
+                                models = provider.models,
+                            )
+                        },
+                        onDeleteProvider = viewModel::deleteCloudProvider,
                     )
                 } else {
-                    MessageList(
-                        messages = state.messages,
-                        live = viewModel.live,
-                        activeSessionId = state.activeSessionId,
-                        scrollRequest = state.scrollRequest,
-                        robotState = robotStateFor(state),
-                        loadingModel = state.loadingModel,
-                        robotEvents = robotEvents,
-                        onRobotLongPress = openRobotDemo,
-                        onOpenSandbox = openSandboxAt,
+                    ProviderEditorPage(
+                        draft = draft,
+                        editor = state.cloudEditor,
+                        onDraftChange = { providerDraft = it },
+                        onFetch = viewModel::fetchCloudModels,
+                        onProbe = { modelId -> viewModel.probeCloud(draft, modelId) },
+                        onSave = { saved ->
+                            viewModel.saveCloudProvider(saved)
+                            providerDraft = null
+                            viewModel.clearCloudEditor()
+                        },
+                        onCancel = {
+                            providerDraft = null
+                            viewModel.clearCloudEditor()
+                        },
                     )
                 }
             }
-        }
-    }
-    }
 
-    if (showModels) {
-        ModalBottomSheet(
-            onDismissRequest = {
-                // While the provider form is open, the first dismiss returns to
-                // the list; the second one closes the sheet.
-                if (providerDraft != null) {
-                    providerDraft = null
-                    viewModel.clearCloudEditor()
-                } else {
-                    showModels = false
-                    sheetLoadName = null
-                }
-            },
-            sheetState = sheetState,
-            containerColor = ObsidianTheme.palette.surface,
-            scrimColor = if (ObsidianTheme.palette.isDark) {
-                palette.scrim.copy(alpha = 0.62f)
-            } else {
-                palette.scrim.copy(alpha = 0.30f)
-            },
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            val draft = providerDraft
-            if (draft == null) {
-                ModelsSheet(
-                    state = state,
-                    onPick = { picker.launch(arrayOf("*/*")) },
-                    onLoad = { file ->
-                        sheetLoadName = file.name
-                        viewModel.loadModel(file)
-                    },
-                    onDelete = viewModel::deleteModel,
-                    onUnload = viewModel::unloadModel,
-                    onMmproj = viewModel::matchedMmproj,
-                    onSelectCloud = { providerId, modelId ->
-                        sheetLoadName = modelId
-                        viewModel.selectCloudModel(providerId, modelId)
-                    },
-                    onAddProvider = {
-                        viewModel.clearCloudEditor()
-                        providerDraft = CloudProviderDraft()
-                    },
-                    onEditProvider = { provider ->
-                        viewModel.clearCloudEditor()
-                        providerDraft = CloudProviderDraft(
-                            id = provider.id,
-                            name = provider.name,
-                            baseUrl = provider.baseUrl,
-                            apiKey = provider.apiKey,
-                            models = provider.models,
+            LiquidBottomSheet(
+                visible = settingsScreen != null,
+                onDismissRequest = { settingsScreen = null },
+            ) {
+                // Both destinations edit the same Settings value. A key prevents
+                // local draft/focus/disclosure state leaking between their UIs.
+                androidx.compose.runtime.key(lastSettingsScreen) {
+                    when (lastSettingsScreen) {
+                        SettingsScreen.Model -> SettingsSheet(
+                            state = state,
+                            onUpdate = viewModel::updateSettings,
+                            onReload = viewModel::reloadModel,
+                            onUpdateGlass = viewModel::updateGlassSettings,
                         )
-                    },
-                    onDeleteProvider = viewModel::deleteCloudProvider,
-                )
-            } else {
-                ProviderEditorPage(
-                    draft = draft,
-                    editor = state.cloudEditor,
-                    onDraftChange = { providerDraft = it },
-                    onFetch = viewModel::fetchCloudModels,
-                    onProbe = { modelId -> viewModel.probeCloud(draft, modelId) },
-                    onSave = { saved ->
-                        viewModel.saveCloudProvider(saved)
-                        providerDraft = null
-                        viewModel.clearCloudEditor()
-                    },
-                    onCancel = {
-                        providerDraft = null
-                        viewModel.clearCloudEditor()
-                    },
-                )
-            }
-        }
-    }
-
-    settingsScreen?.let { screen ->
-        ModalBottomSheet(
-            onDismissRequest = { settingsScreen = null },
-            sheetState = sheetState,
-            containerColor = ObsidianTheme.palette.surface,
-            scrimColor = if (ObsidianTheme.palette.isDark) {
-                palette.scrim.copy(alpha = 0.62f)
-            } else {
-                palette.scrim.copy(alpha = 0.30f)
-            },
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            // Both destinations edit the same Settings value. A key prevents
-            // local draft/focus/disclosure state leaking between their UIs.
-            androidx.compose.runtime.key(screen) {
-                when (screen) {
-                    SettingsScreen.Model -> SettingsSheet(
-                        state = state,
-                        onUpdate = viewModel::updateSettings,
-                        onReload = viewModel::reloadModel,
-                    )
-                    SettingsScreen.Generation -> GenerationSettingsSheet(
-                        state = state,
-                        onUpdate = viewModel::updateSettings,
-                        onUpdateCloudCompat = viewModel::updateCloudCompat,
-                        onProbeCloud = viewModel::probeActiveCloudModel,
-                    )
+                        SettingsScreen.Generation -> GenerationSettingsSheet(
+                            state = state,
+                            onUpdate = viewModel::updateSettings,
+                            onUpdateCloudCompat = viewModel::updateCloudCompat,
+                            onProbeCloud = viewModel::probeActiveCloudModel,
+                            onUpdateGlass = viewModel::updateGlassSettings,
+                        )
+                    }
                 }
             }
-        }
-    }
 
-    if (showSandbox) {
-        ModalBottomSheet(
-            onDismissRequest = {
-                showSandbox = false
-                sandboxInitialPath = null
-            },
-            sheetState = sheetState,
-            containerColor = ObsidianTheme.palette.surface,
-            scrimColor = if (ObsidianTheme.palette.isDark) {
-                palette.scrim.copy(alpha = 0.62f)
-            } else {
-                palette.scrim.copy(alpha = 0.30f)
-            },
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            val activeSandbox = remember(state.activeSessionId) {
-                viewModel.activeSandbox()
+            LiquidBottomSheet(
+                visible = showSandbox,
+                onDismissRequest = {
+                    showSandbox = false
+                    sandboxInitialPath = null
+                },
+            ) {
+                val activeSandbox = remember(state.activeSessionId) {
+                    viewModel.activeSandbox()
+                }
+                SandboxSheet(
+                    state = state,
+                    sandbox = activeSandbox,
+                    initialPath = sandboxInitialPath,
+                    onToggleTools = { enabled ->
+                        viewModel.updateSettings { it.copy(toolsEnabled = enabled) }
+                    },
+                    onRefreshSummary = viewModel::refreshSandboxSummary,
+                    onRunPython = viewModel::runSandboxPython,
+                    onStopPython = viewModel::stopSandboxPython,
+                    onRequestImport = { targetDir ->
+                        pendingSandboxImportDir = targetDir
+                        sandboxImportPicker.launch(arrayOf("*/*"))
+                    },
+                    onRequestExport = { fileRel, suggestedName ->
+                        pendingSandboxExportPath = fileRel
+                        sandboxExportPicker.launch(suggestedName)
+                    },
+                )
             }
-            SandboxSheet(
-                state = state,
-                sandbox = activeSandbox,
-                initialPath = sandboxInitialPath,
-                onToggleTools = { enabled ->
-                    viewModel.updateSettings { it.copy(toolsEnabled = enabled) }
-                },
-                onRefreshSummary = viewModel::refreshSandboxSummary,
-                onRunPython = viewModel::runSandboxPython,
-                onStopPython = viewModel::stopSandboxPython,
-                onRequestImport = { targetDir ->
-                    pendingSandboxImportDir = targetDir
-                    sandboxImportPicker.launch(arrayOf("*/*"))
-                },
-                onRequestExport = { fileRel, suggestedName ->
-                    pendingSandboxExportPath = fileRel
-                    sandboxExportPicker.launch(suggestedName)
-                },
-            )
+
+            if (showRobotDemo) {
+                RobotDemoDialog { showRobotDemo = false }
+            }
+
+            state.memoryWarning?.let { warning ->
+                MemoryWarningDialog(
+                    warning = warning,
+                    busy = state.freeMemoryBusy,
+                    onFreeMemory = viewModel::freeMemory,
+                    onReduce = viewModel::applySuggestedAndLoad,
+                    onLoadAnyway = viewModel::loadAnyway,
+                    onCancel = viewModel::dismissMemoryWarning,
+                )
+            }
+
+            dialogOverlay()
         }
-    }
-
-    if (showRobotDemo) {
-        RobotDemoDialog { showRobotDemo = false }
-    }
-
-    state.memoryWarning?.let { warning ->
-        MemoryWarningDialog(
-            warning = warning,
-            busy = state.freeMemoryBusy,
-            onFreeMemory = viewModel::freeMemory,
-            onReduce = viewModel::applySuggestedAndLoad,
-            onLoadAnyway = viewModel::loadAnyway,
-            onCancel = viewModel::dismissMemoryWarning,
-        )
     }
 }
 
@@ -686,10 +706,8 @@ private fun MemoryWarningDialog(
     onCancel: () -> Unit,
 ) {
     val palette = ObsidianTheme.palette
-    AlertDialog(
+    LiquidDialog(
         onDismissRequest = onCancel,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = palette.card,
         title = {
             Text(
                 "Памяти может не хватить",
@@ -811,11 +829,29 @@ private fun StatusStrip(state: UiState, onFreeMemory: () -> Unit) {
     val visible = status.text != null || state.showFreeMemory
 
     AnimatedVisibility(visible = visible) {
-        Column(Modifier.fillMaxWidth()) {
+        val glassEnabled = LocalGlassSettings.current.enabled
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .then(
+                    if (glassEnabled) {
+                        Modifier
+                            .liquidGlass(
+                                shape = PillShape,
+                                blurScale = 0.85f,
+                                fallbackColor = palette.card,
+                            )
+                            .clip(PillShape)
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StateDot(
@@ -876,9 +912,12 @@ private fun PendingAttachmentChip(attachment: Attachment, onRemove: () -> Unit) 
     val palette = ObsidianTheme.palette
     Row(
         Modifier
+            .liquidGlass(
+                shape = PillShape,
+                blurScale = 0.75f,
+                fallbackColor = palette.card,
+            )
             .clip(PillShape)
-            .background(palette.card)
-            .border(1.dp, palette.hairline, PillShape)
             .padding(start = 6.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -945,6 +984,7 @@ private fun PendingAttachmentChip(attachment: Attachment, onRemove: () -> Unit) 
 @Composable
 private fun ChatInputBar(
     state: UiState,
+    modifier: Modifier = Modifier,
     onInput: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -952,10 +992,11 @@ private fun ChatInputBar(
     onRemoveAttachment: (Attachment) -> Unit,
 ) {
     val palette = ObsidianTheme.palette
+    val glassEnabled = LocalGlassSettings.current.enabled
     val reduced = LocalReducedMotion.current
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val fieldShape = RoundedCornerShape(22.dp)
+    val fieldShape = RoundedCornerShape(24.dp)
     val border by animateColorAsState(
         targetValue = when {
             focused -> palette.silver.copy(alpha = 0.55f)
@@ -975,27 +1016,40 @@ private fun ChatInputBar(
         (state.input.isNotBlank() || state.pendingAttachments.isNotEmpty())
 
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
-            .background(palette.surface)
-            .navigationBarsPadding()
-            .imePadding(),
+            .then(
+                if (glassEnabled) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                palette.background.copy(alpha = 0.42f),
+                            ),
+                        ),
+                    )
+                } else {
+                    Modifier.background(palette.surface)
+                },
+            ),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            palette.hairline.copy(alpha = 0f),
-                            palette.hairlineStrong,
-                            palette.hairline.copy(alpha = 0f),
+        if (!glassEnabled) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                palette.hairline.copy(alpha = 0f),
+                                palette.hairlineStrong,
+                                palette.hairline.copy(alpha = 0f),
+                            ),
                         ),
                     ),
-                ),
-        )
-        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            )
+        }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             if (state.pendingAttachments.isNotEmpty()) {
                 Row(
                     Modifier
@@ -1015,9 +1069,18 @@ private fun ChatInputBar(
                 Row(
                     Modifier
                         .weight(1f)
+                        .liquidGlass(
+                            shape = fieldShape,
+                            fallbackColor = palette.card,
+                        )
+                        .then(
+                            if (focused) {
+                                Modifier.border(1.dp, border, fieldShape)
+                            } else {
+                                Modifier
+                            },
+                        )
                         .clip(fieldShape)
-                        .background(palette.card)
-                        .border(1.dp, border, fieldShape)
                         .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
@@ -1114,17 +1177,21 @@ private fun SendStopButton(
     }
     val interactive = generating || enabled
     val shape = CircleShape
+    val glassEnabled = LocalGlassSettings.current.enabled
+    val glassTint = when {
+        generating -> palette.nested.copy(alpha = 0.82f)
+        enabled -> palette.silver.copy(alpha = if (glassEnabled) 0.90f else 1f)
+        else -> palette.elevated.copy(alpha = 0.55f)
+    }
     Box(
         Modifier
             .size(48.dp)
             .graphicsLayer { alpha = if (interactive) 1f else 0.4f }
-            .clip(shape)
-            .background(background)
-            .border(
-                1.dp,
-                if (generating) palette.hairlineStrong else Color.Transparent,
-                shape,
+            .liquidSpecularCard(
+                shape = shape,
+                containerColor = glassTint,
             )
+            .clip(shape)
             .pressable(enabled = interactive) {
                 if (generating) onStop() else onSend()
             },
@@ -1189,15 +1256,18 @@ internal fun SessionRow(
         label = "sessionBorder",
     )
 
+    val rowShape = MaterialTheme.shapes.medium
     Box(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-            Surface(
-                onClick = onSelect,
-                enabled = enabled,
-                shape = MaterialTheme.shapes.medium,
-                color = background,
-                contentColor = palette.textPrimary,
-                border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
-                modifier = Modifier.fillMaxWidth(),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidSpecularCard(
+                        shape = rowShape,
+                        containerColor = background,
+                        borderAccent = if (active) borderColor else null,
+                    )
+                    .clip(rowShape)
+                    .clickable(enabled = enabled, onClick = onSelect),
             ) {
                 Row(
                     Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),

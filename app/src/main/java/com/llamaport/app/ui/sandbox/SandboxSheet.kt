@@ -81,6 +81,8 @@ import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianProgressLine
 import com.llamaport.app.ui.components.ObsidianSwitch
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.glass.LiquidDialog
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.disclosureEnter
 import com.llamaport.app.ui.motion.disclosureExit
 import com.llamaport.app.ui.motion.pressable
@@ -266,9 +268,11 @@ private fun SandboxBrowserView(
         Row(
             Modifier
                 .fillMaxWidth()
+                .liquidSpecularCard(
+                    shape = PanelShape,
+                    containerColor = palette.card,
+                )
                 .clip(PanelShape)
-                .background(palette.card)
-                .border(1.dp, palette.hairline, PanelShape)
                 .toggleable(
                     value = state.settings.toolsEnabled,
                     role = Role.Switch,
@@ -552,10 +556,8 @@ private fun SandboxBrowserView(
     }
 
     deletingEntry?.let { target ->
-        AlertDialog(
+        LiquidDialog(
             onDismissRequest = { deletingEntry = null },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = palette.card,
             title = {
                 Text(
                     if (target.isDirectory) "Удалить папку?" else "Удалить файл?",
@@ -701,13 +703,12 @@ private fun SandboxEntryRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(cardShape)
-            .background(palette.card)
-            .border(
-                width = 1.dp,
-                color = if (isPy) palette.silver.copy(alpha = 0.28f) else palette.hairline,
+            .liquidSpecularCard(
                 shape = cardShape,
+                containerColor = palette.card,
+                borderAccent = if (isPy) palette.silver.copy(alpha = 0.34f) else null,
             )
+            .clip(cardShape)
             .pressable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 11.dp),
     ) {
@@ -1572,13 +1573,12 @@ private fun SandboxActionChip(
     Row(
         modifier = Modifier
             .heightIn(min = 40.dp)
-            .clip(PillShape)
-            .background(if (accent) palette.silver.copy(alpha = 0.14f) else palette.card)
-            .border(
-                1.dp,
-                if (accent) palette.silver.copy(alpha = 0.45f) else palette.hairlineStrong,
-                PillShape,
+            .liquidSpecularCard(
+                shape = PillShape,
+                containerColor = if (accent) palette.silver.copy(alpha = 0.14f) else palette.card,
+                borderAccent = if (accent) palette.silver.copy(alpha = 0.45f) else null,
             )
+            .clip(PillShape)
             .pressable(hapticsEnabled = false, onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1604,10 +1604,8 @@ private fun CreateSandboxItemDialog(
 ) {
     val palette = ObsidianTheme.palette
     var text by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
+    LiquidDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = palette.card,
         title = {
             Text(title, style = MaterialTheme.typography.titleLarge)
         },

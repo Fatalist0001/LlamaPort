@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.ui.components.Hairline
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.pressable
@@ -298,9 +299,12 @@ private fun CodeBlock(block: MdBlock.Code, palette: ObsidianPalette) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(CodeShape)
-            .background(palette.codeBackground)
-            .border(1.dp, palette.codeBorder, CodeShape),
+            .liquidSpecularCard(
+                shape = CodeShape,
+                containerColor = palette.codeBackground,
+                borderAccent = palette.codeBorder,
+            )
+            .clip(CodeShape),
     ) {
         Row(
             Modifier
@@ -318,9 +322,12 @@ private fun CodeBlock(block: MdBlock.Code, palette: ObsidianPalette) {
                 Row(
                     Modifier
                         .heightIn(min = 34.dp)
+                        .liquidSpecularCard(
+                            shape = PillShape,
+                            containerColor = palette.codeInlineBackground.copy(alpha = 0.7f),
+                            borderAccent = palette.codeBorder,
+                        )
                         .clip(PillShape)
-                        .background(palette.codeInlineBackground.copy(alpha = 0.7f))
-                        .border(1.dp, palette.codeBorder, PillShape)
                         .pressable(hapticsEnabled = true) {
                             clipboard.setText(AnnotatedString(block.code))
                             copied = true

@@ -34,6 +34,8 @@ import com.llamaport.app.cloud.CloudProviderDraft
 import com.llamaport.app.cloud.CloudStore
 import com.llamaport.app.cloud.CloudWire
 import com.llamaport.app.cloud.cloudInfoLine
+import com.llamaport.app.ui.glass.GlassSettings
+import com.llamaport.app.ui.glass.GlassSettingsStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -278,6 +280,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Text and speed of the answer being generated; see [StreamingAnswer]. */
     val live = StreamingAnswer()
+
+    private val glassStore = GlassSettingsStore(app)
+    private val _glassSettings = MutableStateFlow(glassStore.load())
+    val glassSettings: StateFlow<GlassSettings> = _glassSettings.asStateFlow()
+
+    fun updateGlassSettings(transform: (GlassSettings) -> GlassSettings) {
+        val next = transform(_glassSettings.value)
+        _glassSettings.value = next
+        glassStore.save(next)
+    }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingTokens = StringBuilder()

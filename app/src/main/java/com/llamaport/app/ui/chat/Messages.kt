@@ -98,6 +98,8 @@ import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.SilverShimmerLine
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.glass.LiquidDialog
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.disclosureEnter
 import com.llamaport.app.ui.motion.disclosureExit
@@ -145,6 +147,8 @@ internal fun MessageList(
     robotEvents: RobotEventBus,
     onRobotLongPress: () -> Unit,
     onOpenSandbox: (String?) -> Unit = {},
+    topPadding: Dp = 0.dp,
+    bottomPadding: Dp = 0.dp,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -211,6 +215,13 @@ internal fun MessageList(
         }
     }
 
+    LaunchedEffect(bottomPadding) {
+        if (autoFollow.value && messages.isNotEmpty()) {
+            withFrameNanos { }
+            jumpToBottom()
+        }
+    }
+
     // Follow the growing answer without reading the live text in composition:
     // the observation lives in this coroutine, so a token does not recompose
     // the whole list (and with it every message). The message list is read
@@ -249,7 +260,12 @@ internal fun MessageList(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = topPadding + 10.dp,
+                bottom = bottomPadding + 12.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(
@@ -275,7 +291,7 @@ internal fun MessageList(
             autoFollow = autoFollow,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(14.dp),
+                .padding(end = 14.dp, bottom = bottomPadding + 12.dp),
             onClick = {
                 autoFollow.value = true
                 robotEvents.emit(RobotEvent.ScrollFinished)
@@ -302,7 +318,7 @@ private fun JumpToLatestButton(
         contentDescription = "Вниз",
         onClick = onClick,
         modifier = modifier,
-        container = palette.card,
+        container = palette.card.copy(alpha = 0.86f),
         borderColor = palette.hairlineStrong,
         tint = palette.silver,
         size = 46.dp,
@@ -378,9 +394,11 @@ private fun UserBubble(message: ChatMessage) {
             Column(
                 Modifier
                     .widthIn(max = 344.dp)
+                    .liquidSpecularCard(
+                        shape = ChatBubbleShape,
+                        containerColor = palette.nested,
+                    )
                     .clip(ChatBubbleShape)
-                    .background(palette.nested)
-                    .border(1.dp, palette.hairline, ChatBubbleShape)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(),
@@ -654,9 +672,11 @@ private fun LiveMessageRobot(
     Box(
         Modifier
             .size(45.dp)
-            .clip(CircleShape)
-            .background(palette.card)
-            .border(1.dp, palette.hairline, CircleShape),
+            .liquidSpecularCard(
+                shape = CircleShape,
+                containerColor = palette.card,
+            )
+            .clip(CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         AsciiRobot(
@@ -709,9 +729,11 @@ private fun MessageMetricsButton(metrics: MessageMetrics) {
     Row(
         Modifier
             .heightIn(min = 34.dp)
+            .liquidSpecularCard(
+                shape = PillShape,
+                containerColor = palette.nested.copy(alpha = 0.72f),
+            )
             .clip(PillShape)
-            .background(palette.nested.copy(alpha = 0.65f))
-            .border(1.dp, palette.hairline, PillShape)
             .pressable(hapticsEnabled = false, onClick = { detailsOpen = true })
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -732,10 +754,8 @@ private fun MessageMetricsButton(metrics: MessageMetrics) {
 @Composable
 private fun MessageMetricsDialog(metrics: MessageMetrics, onDismiss: () -> Unit) {
     val palette = ObsidianTheme.palette
-    AlertDialog(
+    LiquidDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = palette.card,
         title = {
             Text(
                 "Статистика ответа",
@@ -971,9 +991,11 @@ private fun ToolCallBlock(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.card)
-            .border(1.dp, palette.hairline, MaterialTheme.shapes.small),
+            .liquidSpecularCard(
+                shape = MaterialTheme.shapes.small,
+                containerColor = palette.card,
+            )
+            .clip(MaterialTheme.shapes.small),
     ) {
         Row(
             Modifier
@@ -1102,13 +1124,12 @@ private fun ThinkingBlock(thinking: String, streaming: Boolean) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
-            .background(palette.card.copy(alpha = 0.62f))
-            .border(
-                1.dp,
-                if (streaming) palette.silver.copy(alpha = 0.24f) else palette.hairline,
-                MaterialTheme.shapes.small,
-            ),
+            .liquidSpecularCard(
+                shape = MaterialTheme.shapes.small,
+                containerColor = palette.card.copy(alpha = 0.68f),
+                borderAccent = if (streaming) palette.silver.copy(alpha = 0.30f) else null,
+            )
+            .clip(MaterialTheme.shapes.small),
     ) {
         Row(
             Modifier

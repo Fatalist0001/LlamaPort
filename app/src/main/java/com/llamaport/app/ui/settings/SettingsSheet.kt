@@ -72,7 +72,12 @@ import com.llamaport.app.ui.components.ObsidianButtonStyle
 import com.llamaport.app.ui.components.ObsidianChip
 import com.llamaport.app.ui.components.ObsidianSlider
 import com.llamaport.app.ui.components.ObsidianSwitch
+import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.glass.GlassPreset
+import com.llamaport.app.ui.glass.GlassSettings
+import com.llamaport.app.ui.glass.LocalGlassSettings
+import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.models.CloudCompatControls
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
@@ -145,11 +150,13 @@ internal fun SettingsSheet(
     state: UiState,
     onUpdate: ((Settings) -> Settings) -> Unit,
     onReload: () -> Unit,
+    onUpdateGlass: ((GlassSettings) -> GlassSettings) -> Unit = {},
 ) {
     val palette = ObsidianTheme.palette
     val settings = state.settings
     var memoryExpanded by rememberSaveable { mutableStateOf(true) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    var glassExpanded by rememberSaveable { mutableStateOf(false) }
 
     SettingsPage {
         Reveal(index = 0) {
@@ -324,9 +331,19 @@ internal fun SettingsSheet(
             }
         }
 
+        Spacer(Modifier.height(12.dp))
+        Reveal(index = 3) {
+            GlassClaritySection(
+                index = "03",
+                expanded = glassExpanded,
+                onToggle = { glassExpanded = !glassExpanded },
+                onUpdateGlass = onUpdateGlass,
+            )
+        }
+
         // Keep the reload action reachable even when both sections are folded.
         Spacer(Modifier.height(16.dp))
-        Reveal(index = 3) {
+        Reveal(index = 4) {
             Column {
                 ObsidianButton(
                     text = "Перезагрузить модель",
@@ -363,6 +380,7 @@ internal fun GenerationSettingsSheet(
     onUpdate: ((Settings) -> Settings) -> Unit,
     onUpdateCloudCompat: ((CloudCompat) -> CloudCompat) -> Unit,
     onProbeCloud: () -> Unit,
+    onUpdateGlass: ((GlassSettings) -> GlassSettings) -> Unit = {},
 ) {
     val palette = ObsidianTheme.palette
     val settings = state.settings
@@ -370,6 +388,7 @@ internal fun GenerationSettingsSheet(
     var detailsExpanded by rememberSaveable { mutableStateOf(false) }
     var toolsExpanded by rememberSaveable { mutableStateOf(false) }
     var compatExpanded by rememberSaveable { mutableStateOf(true) }
+    var glassExpanded by rememberSaveable { mutableStateOf(true) }
     val activeProvider = state.activeCloud?.let { ref ->
         state.providers.firstOrNull { it.id == ref.providerId }
     }
@@ -598,6 +617,17 @@ internal fun GenerationSettingsSheet(
                 }
             }
         }
+
+        val glassIndex = if (activeProvider != null && cloudCompat != null) "04" else "03"
+        Spacer(Modifier.height(12.dp))
+        Reveal(index = 4) {
+            GlassClaritySection(
+                index = glassIndex,
+                expanded = glassExpanded,
+                onToggle = { glassExpanded = !glassExpanded },
+                onUpdateGlass = onUpdateGlass,
+            )
+        }
     }
 }
 
@@ -641,6 +671,7 @@ private fun SettingsSection(
     index: String,
     title: String,
     subtitle: String? = null,
+    badge: String? = null,
     expanded: Boolean,
     onToggle: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -660,9 +691,11 @@ private fun SettingsSection(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(PanelShape)
-            .background(palette.card)
-            .border(1.dp, palette.hairline, PanelShape),
+            .liquidSpecularCard(
+                shape = PanelShape,
+                containerColor = palette.card,
+            )
+            .clip(PanelShape),
     ) {
         Row(
             Modifier
@@ -683,11 +716,19 @@ private fun SettingsSection(
             }
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.textPrimary,
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        ObsidianTag(text = badge, color = palette.silver)
+                    }
+                }
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         subtitle,
@@ -885,9 +926,11 @@ private fun FlashAttentionControl(
     Row(
         Modifier
             .fillMaxWidth()
+            .liquidSpecularCard(
+                shape = PillShape,
+                containerColor = palette.nested,
+            )
             .clip(PillShape)
-            .background(palette.nested)
-            .border(1.dp, palette.hairline, PillShape)
             .padding(3.dp),
     ) {
         FLASH_ATTN_LABELS.forEachIndexed { index, label ->
@@ -1129,13 +1172,15 @@ private fun SwitchRow(
     label: String,
     description: String? = null,
     checked: Boolean,
+    enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     val palette = ObsidianTheme.palette
     Row(
         Modifier
             .fillMaxWidth()
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1159,6 +1204,7 @@ private fun SwitchRow(
         }
         ObsidianSwitch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onChange,
         )
     }
@@ -1247,6 +1293,207 @@ private fun Notice(text: String, color: Color) {
             style = MaterialTheme.typography.labelSmall,
             color = color,
         )
+    }
+}
+
+/**
+ * Temporary testing controls for Liquid Glass clarity, specular highlight and
+ * optical lens parameters (QWEA0/Liquid-Glass-Android AGSL pipeline).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GlassClaritySection(
+    index: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onUpdateGlass: ((GlassSettings) -> GlassSettings) -> Unit,
+) {
+    val glass = LocalGlassSettings.current
+    var opticsExpanded by rememberSaveable { mutableStateOf(false) }
+
+    SettingsSection(
+        index = index,
+        title = "Жидкое стекло",
+        badge = "ТЕСТ",
+        expanded = expanded,
+        onToggle = onToggle,
+    ) {
+        SwitchRow(
+            label = "Эффект жидкого стекла",
+            checked = glass.enabled,
+            onChange = { enabled -> onUpdateGlass { it.copy(enabled = enabled) } },
+        )
+
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(GlassPreset.Frosted, GlassPreset.Balanced, GlassPreset.Crystal).forEach { preset ->
+                ObsidianChip(
+                    text = preset.label,
+                    selected = glass.preset == preset,
+                    enabled = glass.enabled,
+                    onClick = {
+                        onUpdateGlass { current -> GlassSettings.fromPreset(preset, current) }
+                    },
+                )
+            }
+            if (glass.preset == GlassPreset.Custom) {
+                ObsidianChip(
+                    text = GlassPreset.Custom.label,
+                    selected = true,
+                    enabled = glass.enabled,
+                    onClick = { opticsExpanded = !opticsExpanded },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SettingsSlider(
+            label = "Чистота стекла",
+            value = glass.clarity * 100f,
+            range = 0f..100f,
+            enabled = glass.enabled,
+            display = { "${it.roundToInt()}%" },
+            parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 100f) },
+            onValueChange = { pct ->
+                onUpdateGlass { current -> GlassSettings.withClarity(pct / 100f, current) }
+            },
+        )
+
+        Spacer(Modifier.height(10.dp))
+        SettingsSlider(
+            label = "Блик",
+            value = glass.specularStrength * 100f,
+            range = 0f..200f,
+            enabled = glass.enabled,
+            display = { "${it.roundToInt()}%" },
+            parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 200f) },
+            onValueChange = { pct ->
+                onUpdateGlass { it.copy(specularStrength = roundTo(pct / 100f, 100)) }
+            },
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Hairline()
+        DetailsToggle(
+            expanded = opticsExpanded,
+            onToggle = { opticsExpanded = !opticsExpanded },
+        )
+        AnimatedVisibility(
+            visible = opticsExpanded,
+            enter = disclosureEnter(),
+            exit = disclosureExit(),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SettingsSlider(
+                    label = "Размытие",
+                    value = glass.blurRadiusDp,
+                    range = 0f..28f,
+                    enabled = glass.enabled,
+                    display = { "${formatFloat(it, 1)} dp" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 28f) },
+                    decimal = true,
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                blurRadiusDp = roundTo(value, 10),
+                            )
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Преломление",
+                    value = glass.refractionPx,
+                    range = 0f..140f,
+                    enabled = glass.enabled,
+                    display = { "${it.roundToInt()} px" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 140f) },
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                refractionPx = value.roundToInt().toFloat(),
+                            )
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Толщина фаски",
+                    value = glass.bevelDp,
+                    range = 4f..48f,
+                    enabled = glass.enabled,
+                    display = { "${it.roundToInt()} dp" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(4f, 48f) },
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                bevelDp = value.roundToInt().toFloat(),
+                            )
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Ширина блика",
+                    value = glass.rimGlowDp,
+                    range = 0f..14f,
+                    enabled = glass.enabled,
+                    display = { "${formatFloat(it, 1)} dp" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 14f) },
+                    decimal = true,
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                rimGlowDp = roundTo(value, 10),
+                            )
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Дисперсия",
+                    value = glass.dispersion,
+                    range = 0f..0.35f,
+                    enabled = glass.enabled,
+                    display = { formatFloat(it, 2) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 0.35f) },
+                    decimal = true,
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                dispersion = roundTo(value, 100),
+                            )
+                        }
+                    },
+                )
+                SwitchRow(
+                    label = "Блики от наклона",
+                    description = "Датчик гравитации",
+                    checked = glass.sensorHighlight,
+                    enabled = glass.enabled,
+                    onChange = { checked ->
+                        onUpdateGlass { it.copy(sensorHighlight = checked) }
+                    },
+                )
+                SwitchRow(
+                    label = "Адаптивный тон",
+                    checked = glass.adaptiveTint,
+                    enabled = glass.enabled,
+                    onChange = { checked ->
+                        onUpdateGlass { it.copy(adaptiveTint = checked) }
+                    },
+                )
+                ObsidianButton(
+                    text = "Сбросить настройки стекла",
+                    onClick = { onUpdateGlass { GlassSettings.Default } },
+                    style = ObsidianButtonStyle.Ghost,
+                )
+            }
+        }
     }
 }
 
