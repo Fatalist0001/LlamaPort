@@ -49,24 +49,18 @@ target_link_libraries(llamaport PRIVATE
     log
 )
 
-if (DEFINED QUICKJS_DIR)
-    add_library(quickjs-jni SHARED
-        quickjs_jni.cpp
-        ${QUICKJS_DIR}/cutils.c
-        ${QUICKJS_DIR}/libregexp.c
-        ${QUICKJS_DIR}/libunicode.c
-        ${QUICKJS_DIR}/quickjs.c
-        ${QUICKJS_DIR}/xsum.c
-    )
-    target_include_directories(quickjs-jni PRIVATE ${QUICKJS_DIR})
-    target_compile_definitions(quickjs-jni PRIVATE _GNU_SOURCE)
-    target_compile_options(quickjs-jni PRIVATE
+if (DEFINED PYTHON_INCLUDE_DIR AND DEFINED PYTHON_LIB)
+    add_library(python-jni SHARED python_jni.cpp)
+    target_include_directories(python-jni PRIVATE ${PYTHON_INCLUDE_DIR})
+    target_compile_options(python-jni PRIVATE
         -O2
         -fvisibility=hidden
-        -Wno-unused-parameter
-        -Wno-sign-compare
-        -Wno-implicit-fallthrough
-        -Wno-missing-field-initializers
+        -Wall
+        -Wextra
     )
-    target_link_libraries(quickjs-jni PRIVATE log m)
+    target_link_libraries(python-jni PRIVATE
+        ${PYTHON_LIB}
+        log
+        m
+    )
 endif()

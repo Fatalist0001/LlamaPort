@@ -9,12 +9,21 @@ import java.util.Locale
 /** Invalid provider settings typed by the user; [message] is shown in the UI. */
 class CloudConfigException(message: String) : IllegalArgumentException(message)
 
+/** Fragment of a native `tool_calls` entry, as streamed by OpenAI-compatible APIs. */
+data class ToolCallDelta(
+    val index: Int = 0,
+    val id: String = "",
+    val name: String = "",
+    val arguments: String = "",
+)
+
 /** One step of a decoded SSE/JSON chat stream. */
 data class SseEvent(
     val content: String? = null,
     val reasoning: String? = null,
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
+    val toolCalls: List<ToolCallDelta> = emptyList(),
     val done: Boolean = false,
     val failure: String? = null,
 )
@@ -72,10 +81,16 @@ object CloudWire {
         topK: Int,
         maxTokens: Int,
         compat: CloudCompat,
+        tools: JSONArray? = null,
+        toolChoice: String? = null,
     ): JSONObject = JSONObject().apply {
         put("model", model)
         put("messages", messages)
         put("stream", compat.stream)
+        if (compat.nativeTools && tools != null && tools.length() > 0) {
+            put("tools", tools)
+            if (!toolChoice.isNullOrBlank()) put("tool_choice", toolChoice)
+        }
         if (compat.temperature) put("temperature", temperature.coerceIn(0f, 2f).toDouble())
         if (compat.topP) put("top_p", topP.coerceIn(0f, 1f).toDouble())
         if (compat.topK && topK > 0) put("top_k", topK)
@@ -114,6 +129,7 @@ object CloudWire {
     /** Removes the rejected parameters from the profile; never re-enables one. */
     fun downgrade(compat: CloudCompat, bad: Set<String>): CloudCompat {
         var next = compat
+        if ("tools" in bad || "tool_choice" in bad) next = next.copy(nativeTools = false)
         if ("top_k" in bad) next = next.copy(topK = false)
         if ("temperature" in bad) next = next.copy(temperature = false)
         if ("top_p" in bad) next = next.copy(topP = false)
@@ -182,6 +198,35 @@ object CloudWire {
             }.takeIf { it.isNotEmpty() }
             else -> null
         }
+    }
+
+    /**
+     * Reads native `tool_calls` (OpenAI/Groq/Mistral style) and the legacy
+     * `function_call` field from a message or a streaming delta object.
+     */
+    fun toolCallDeltas(obj: JSONObject?): List<ToolCallDelta> {
+        if (obj == null) return emptyList()
+        val out = ArrayList<ToolCallDelta>()
+        obj.optJSONArray("tool_calls")?.let { array ->
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val function = item.optJSONObject("function")
+                out += ToolCallDelta(
+                    index = item.optInt("index", i),
+                    id = item.optString("id"),
+                    name = function?.optString("name").orEmpty(),
+                    arguments = function?.optString("arguments").orEmpty(),
+                )
+            }
+        }
+        obj.optJSONObject("function_call")?.let { function ->
+            out += ToolCallDelta(
+                index = 0,
+                name = function.optString("name"),
+                arguments = function.optString("arguments"),
+            )
+        }
+        return out
     }
 
     /** "message" of an OpenAI error body, if there is one. */
@@ -292,6 +337,7 @@ class SseReader(private val reader: BufferedReader) {
             reasoning = reasoning,
             promptTokens = usage?.optInt("prompt_tokens", 0) ?: 0,
             completionTokens = usage?.optInt("completion_tokens", 0) ?: 0,
+            toolCalls = CloudWire.toolCallDeltas(delta) + CloudWire.toolCallDeltas(message),
         )
     }
 }

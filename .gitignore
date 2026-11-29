@@ -12,10 +12,12 @@ app/src/main/jniLibs/
 .sdk/
 toolchain/
 
-# External sources and downloads (see scripts/build-native.sh)
+# External sources and downloads (see scripts/build-native.sh and scripts/fetch-python.sh)
 llama.cpp/
 dl/
 third_party/*.tar.gz
+third_party/python/
+app/src/main/assets/python/
 
 # Keys and signing secrets
 keystore/

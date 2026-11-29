@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -183,9 +184,9 @@ fun ObsidianIconButton(
     tint: Color = ObsidianTheme.palette.textSecondary,
     container: Color = Color.Transparent,
     borderColor: Color? = null,
-    size: Dp = 40.dp,
+    size: Dp = 44.dp,
     iconSize: Dp = 20.dp,
-    shape: Shape = MaterialTheme.shapes.small,
+    shape: Shape = CircleShape,
     pressEffect: Boolean = true,
 ) {
     if (pressEffect) {
@@ -267,29 +268,30 @@ fun ObsidianButton(
     val background = when (style) {
         ObsidianButtonStyle.Primary -> palette.silver
         ObsidianButtonStyle.Secondary -> palette.nested
-        ObsidianButtonStyle.Ghost -> Color.Transparent
+        ObsidianButtonStyle.Ghost -> palette.card.copy(alpha = 0.55f)
     }
     val contentColor = when (style) {
         ObsidianButtonStyle.Primary -> palette.onSilver
         ObsidianButtonStyle.Secondary -> palette.textPrimary
         ObsidianButtonStyle.Ghost -> palette.textSecondary
     }
-    val shape = MaterialTheme.shapes.small
+    val shape = PillShape
     Box(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+            .heightIn(min = 48.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .clip(shape)
             .background(background)
             .then(
-                if (style == ObsidianButtonStyle.Secondary) {
-                    Modifier.border(1.dp, palette.hairlineStrong, shape)
-                } else {
-                    Modifier
+                when (style) {
+                    ObsidianButtonStyle.Secondary -> Modifier.border(1.dp, palette.hairlineStrong, shape)
+                    ObsidianButtonStyle.Ghost -> Modifier.border(1.dp, palette.hairline, shape)
+                    ObsidianButtonStyle.Primary -> Modifier
                 },
             )
             .pressable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 13.dp),
+            .padding(horizontal = 20.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -340,7 +342,9 @@ fun ObsidianChip(
         base
     }
     Row(
-        clickable.padding(horizontal = 11.dp, vertical = 7.dp),
+        clickable
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -351,6 +355,53 @@ fun ObsidianChip(
             color = if (selected) palette.textPrimary else palette.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Compact pill button for dialog confirm / dismiss actions. */
+@Composable
+fun ObsidianDialogButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    accent: Boolean = false,
+    destructive: Boolean = false,
+) {
+    val palette = ObsidianTheme.palette
+    val bg = when {
+        destructive -> palette.error.copy(alpha = 0.14f)
+        accent -> palette.nested
+        else -> Color.Transparent
+    }
+    val border = when {
+        destructive -> palette.error.copy(alpha = 0.42f)
+        accent -> palette.hairlineStrong
+        else -> palette.hairline
+    }
+    val textColor = when {
+        destructive -> palette.error
+        accent -> palette.silver
+        else -> palette.textSecondary
+    }
+    Box(
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .clip(PillShape)
+            .background(bg)
+            .border(1.dp, border, PillShape)
+            .pressable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = textColor,
+            fontWeight = if (accent || destructive) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
         )
     }
 }

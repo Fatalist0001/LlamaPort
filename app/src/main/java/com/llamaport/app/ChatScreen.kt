@@ -75,13 +75,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +85,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -121,10 +118,13 @@ import com.llamaport.app.ui.chat.decodeSampledBitmap
 import com.llamaport.app.ui.models.ModelsSheet
 import com.llamaport.app.ui.models.ProviderEditorPage
 import com.llamaport.app.ui.robot.RobotDemoDialog
-import com.llamaport.app.ui.components.Eyebrow
+import com.llamaport.app.ui.robot.RobotEvent
+import com.llamaport.app.ui.robot.RobotEventBus
+import com.llamaport.app.ui.sandbox.SandboxSheet
 import com.llamaport.app.ui.components.ObsidianBackground
 import com.llamaport.app.ui.components.ObsidianButton
 import com.llamaport.app.ui.components.ObsidianButtonStyle
+import com.llamaport.app.ui.components.ObsidianDialogButton
 import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianProgressLine
 import com.llamaport.app.ui.components.SilverPulseOverlay
@@ -158,6 +158,10 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     var settingsScreen by remember { mutableStateOf<SettingsScreen?>(null) }
     var showModels by remember { mutableStateOf(false) }
+    var showSandbox by remember { mutableStateOf(false) }
+    var sandboxInitialPath by remember { mutableStateOf<String?>(null) }
+    var pendingSandboxImportDir by remember { mutableStateOf(".") }
+    var pendingSandboxExportPath by remember { mutableStateOf<String?>(null) }
     var providerDraft by remember { mutableStateOf<CloudProviderDraft?>(null) }
     var sheetLoadName by remember { mutableStateOf<String?>(null) }
     var emptyShakeTick by remember { mutableIntStateOf(0) }
@@ -168,6 +172,19 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     // recomposition would invalidate the message list (and every bubble) on
     // every state change, even ones unrelated to the conversation.
     val openRobotDemo = remember { { showRobotDemo = true } }
+    val openSandboxAt: (String?) -> Unit = remember {
+        { path ->
+            settingsScreen = null
+            showModels = false
+            sandboxInitialPath = path
+            showSandbox = true
+        }
+    }
+    val robotEvents = remember { RobotEventBus() }
+    var stoppedManually by remember { mutableStateOf(false) }
+    var wasGenerating by remember { mutableStateOf(state.generating) }
+    var wasLoadingModel by remember { mutableStateOf(state.loadingModel) }
+    var lastTypingEmitMs by remember { mutableLongStateOf(0L) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -178,13 +195,71 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     val mediaPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
+        if (uris.isNotEmpty()) {
+            robotEvents.emit(RobotEvent.UserTyping)
+        }
         viewModel.attachMedia(uris)
+    }
+    val sandboxImportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importSandboxFiles(uris, pendingSandboxImportDir) { count ->
+                scope.launch {
+                    snackbarHostState.showSnackbar("Импортировано в песочницу: $count")
+                }
+            }
+        }
+    }
+    val sandboxExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        val rel = pendingSandboxExportPath
+        pendingSandboxExportPath = null
+        if (uri != null && rel != null) {
+            viewModel.exportSandboxFile(rel, uri) { ok ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        if (ok) "Файл сохранён на устройство" else "Не удалось экспортировать файл",
+                    )
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(state.generating) {
+        if (wasGenerating && !state.generating) {
+            when {
+                stoppedManually -> stoppedManually = false
+                state.error != null ||
+                    state.serviceDead ||
+                    state.messages.lastOrNull()?.isError == true -> {
+                    robotEvents.emit(RobotEvent.ErrorOccurred)
+                }
+                else -> robotEvents.emit(RobotEvent.GenerationCompleted)
+            }
+        }
+        wasGenerating = state.generating
+    }
+
+    LaunchedEffect(state.loadingModel, state.modelLoaded) {
+        if (wasLoadingModel && !state.loadingModel && state.modelLoaded) {
+            robotEvents.emit(RobotEvent.ModelLoaded)
+        }
+        wasLoadingModel = state.loadingModel
     }
 
     LaunchedEffect(state.error) {
         state.error?.let {
+            robotEvents.emit(RobotEvent.ErrorOccurred)
             snackbarHostState.showSnackbar(it)
             viewModel.clearError()
+        }
+    }
+
+    LaunchedEffect(state.serviceDead, emptyShakeTick) {
+        if (state.serviceDead || emptyShakeTick > 0) {
+            robotEvents.emit(RobotEvent.ErrorOccurred)
         }
     }
 
@@ -223,11 +298,13 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     val palette = ObsidianTheme.palette
     val onOpenModels: () -> Unit = {
         settingsScreen = null
+        showSandbox = false
         providerDraft = null
         showModels = true
     }
     val onOpenSettings: (SettingsScreen) -> Unit = { destination ->
         showModels = false
+        showSandbox = false
         settingsScreen = destination
     }
 
@@ -273,6 +350,10 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                     }
                 },
                 onRenameSession = viewModel::renameSession,
+                onOpenSandbox = {
+                    scope.launch { drawerState.close() }
+                    openSandboxAt(null)
+                },
                 onOpenSettings = {
                     scope.launch { drawerState.close() }
                     onOpenSettings(SettingsScreen.Model)
@@ -289,6 +370,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                     state = state,
                     onMenu = { scope.launch { drawerState.open() } },
                     onModelClick = onOpenModels,
+                    onSandbox = { openSandboxAt(null) },
                     onGenerationSettings = { onOpenSettings(SettingsScreen.Generation) },
                     onNewChat = onNewChat,
                 )
@@ -297,9 +379,23 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                 if (state.modelLoaded || state.messages.isNotEmpty()) {
                     ChatInputBar(
                         state = state,
-                        onInput = viewModel::onInputChange,
-                        onSend = viewModel::send,
-                        onStop = viewModel::stop,
+                        onInput = { text ->
+                            viewModel.onInputChange(text)
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (text.isNotEmpty() && now - lastTypingEmitMs >= 1300L) {
+                                lastTypingEmitMs = now
+                                robotEvents.emit(RobotEvent.UserTyping)
+                            }
+                        },
+                        onSend = {
+                            robotEvents.emit(RobotEvent.MessageSent)
+                            viewModel.send()
+                        },
+                        onStop = {
+                            stoppedManually = true
+                            robotEvents.emit(RobotEvent.GenerationStopped)
+                            viewModel.stop()
+                        },
                         onAttach = {
                             mediaPicker.launch(mediaMimeTypes(state))
                         },
@@ -365,11 +461,24 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                                 color = palette.textSecondary,
                             )
                         }
-                        TextButton(
-                            onClick = viewModel::reloadModel,
-                            enabled = state.modelName != null && !state.loadingModel,
+                        val reloadEnabled = state.modelName != null && !state.loadingModel
+                        Box(
+                            Modifier
+                                .heightIn(min = 38.dp)
+                                .graphicsLayer { alpha = if (reloadEnabled) 1f else 0.4f }
+                                .clip(PillShape)
+                                .background(palette.nested)
+                                .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
+                                .pressable(enabled = reloadEnabled, onClick = viewModel::reloadModel)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text("Перезапустить", color = palette.silver)
+                            Text(
+                                "Перезапустить",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.silver,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
                     }
                 }
@@ -378,8 +487,12 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                     HomeEmptyState(
                         state = state,
                         shakeTick = emptyShakeTick,
+                        robotEvents = robotEvents,
                         onChooseModel = onOpenModels,
-                        onSuggestion = viewModel::onInputChange,
+                        onSuggestion = { suggestion ->
+                            robotEvents.emit(RobotEvent.UserTyping)
+                            viewModel.onInputChange(suggestion)
+                        },
                         onOpenRobotDemo = openRobotDemo,
                     )
                 } else {
@@ -390,7 +503,9 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                         scrollRequest = state.scrollRequest,
                         robotState = robotStateFor(state),
                         loadingModel = state.loadingModel,
+                        robotEvents = robotEvents,
                         onRobotLongPress = openRobotDemo,
+                        onOpenSandbox = openSandboxAt,
                     )
                 }
             }
@@ -505,6 +620,46 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
         }
     }
 
+    if (showSandbox) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                showSandbox = false
+                sandboxInitialPath = null
+            },
+            sheetState = sheetState,
+            containerColor = ObsidianTheme.palette.surface,
+            scrimColor = if (ObsidianTheme.palette.isDark) {
+                palette.scrim.copy(alpha = 0.62f)
+            } else {
+                palette.scrim.copy(alpha = 0.30f)
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            val activeSandbox = remember(state.activeSessionId) {
+                viewModel.activeSandbox()
+            }
+            SandboxSheet(
+                state = state,
+                sandbox = activeSandbox,
+                initialPath = sandboxInitialPath,
+                onToggleTools = { enabled ->
+                    viewModel.updateSettings { it.copy(toolsEnabled = enabled) }
+                },
+                onRefreshSummary = viewModel::refreshSandboxSummary,
+                onRunPython = viewModel::runSandboxPython,
+                onStopPython = viewModel::stopSandboxPython,
+                onRequestImport = { targetDir ->
+                    pendingSandboxImportDir = targetDir
+                    sandboxImportPicker.launch(arrayOf("*/*"))
+                },
+                onRequestExport = { fileRel, suggestedName ->
+                    pendingSandboxExportPath = fileRel
+                    sandboxExportPicker.launch(suggestedName)
+                },
+            )
+        }
+    }
+
     if (showRobotDemo) {
         RobotDemoDialog { showRobotDemo = false }
     }
@@ -536,15 +691,11 @@ private fun MemoryWarningDialog(
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = palette.card,
         title = {
-            Column {
-                Eyebrow(text = "память", color = palette.textMuted)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Памяти может не хватить",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary,
-                )
-            }
+            Text(
+                "Памяти может не хватить",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.textPrimary,
+            )
         },
         text = {
             Column {
@@ -612,9 +763,11 @@ private fun MemoryWarningDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onCancel, enabled = !busy) {
-                Text("Отмена", color = palette.textSecondary)
-            }
+            ObsidianDialogButton(
+                text = "Отмена",
+                onClick = onCancel,
+                enabled = !busy,
+            )
         },
     )
 }
@@ -687,15 +840,22 @@ private fun StatusStrip(state: UiState, onFreeMemory: () -> Unit) {
                     Spacer(Modifier.weight(1f))
                 }
                 if (state.showFreeMemory) {
-                    TextButton(
-                        onClick = onFreeMemory,
-                        enabled = !state.freeMemoryBusy,
-                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    Box(
+                        Modifier
+                            .heightIn(min = 34.dp)
+                            .graphicsLayer { alpha = if (!state.freeMemoryBusy) 1f else 0.45f }
+                            .clip(PillShape)
+                            .background(palette.card)
+                            .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
+                            .pressable(enabled = !state.freeMemoryBusy, onClick = onFreeMemory)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             if (state.freeMemoryBusy) "…" else "Освободить",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.silver,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                         )
                     }
@@ -716,10 +876,10 @@ private fun PendingAttachmentChip(attachment: Attachment, onRemove: () -> Unit) 
     val palette = ObsidianTheme.palette
     Row(
         Modifier
-            .clip(MaterialTheme.shapes.small)
+            .clip(PillShape)
             .background(palette.card)
-            .border(1.dp, palette.hairline, MaterialTheme.shapes.small)
-            .padding(start = 5.dp, end = 3.dp, top = 4.dp, bottom = 4.dp),
+            .border(1.dp, palette.hairline, PillShape)
+            .padding(start = 6.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (attachment.kind == "image") {
@@ -734,7 +894,7 @@ private fun PendingAttachmentChip(attachment: Attachment, onRemove: () -> Unit) 
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(MaterialTheme.shapes.extraSmall),
+                        .clip(CircleShape),
                 )
             } else {
                 Icon(
@@ -767,14 +927,17 @@ private fun PendingAttachmentChip(attachment: Attachment, onRemove: () -> Unit) 
                 color = palette.textMuted,
             )
         }
+        Spacer(Modifier.width(6.dp))
         ObsidianIconButton(
             icon = Icons.Filled.Close,
             contentDescription = "Убрать",
             onClick = onRemove,
+            container = palette.nested,
+            borderColor = palette.hairline,
             tint = palette.textSecondary,
-            size = 28.dp,
-            iconSize = 15.dp,
-            shape = MaterialTheme.shapes.extraSmall,
+            size = 34.dp,
+            iconSize = 16.dp,
+            shape = CircleShape,
         )
     }
 }
@@ -865,8 +1028,8 @@ private fun ChatInputBar(
                             onClick = onAttach,
                             enabled = !state.generating,
                             tint = palette.textSecondary,
-                            size = 38.dp,
-                            iconSize = 19.dp,
+                            size = 42.dp,
+                            iconSize = 20.dp,
                             shape = CircleShape,
                         )
                     }
@@ -921,9 +1084,9 @@ private fun ChatInputBar(
 }
 
 /**
- * Fluid morph between send and stop: the silver disc settles into a dark
- * rounded square as generation starts, and a single silver pulse confirms the
- * end of the answer.
+ * Circular morph between send and stop: the silver disc transitions into a
+ * dark bordered circle while generating, and a single silver pulse confirms
+ * the end of the answer.
  */
 @Composable
 private fun SendStopButton(
@@ -935,12 +1098,6 @@ private fun SendStopButton(
 ) {
     val palette = ObsidianTheme.palette
     val reduced = LocalReducedMotion.current
-    val spec = if (reduced) snap<Dp>() else tween<Dp>(MotionTokens.Durations.SHORT)
-    val radius by animateDpAsState(
-        targetValue = if (generating) 15.dp else 24.dp,
-        animationSpec = spec,
-        label = "sendStopRadius",
-    )
     val background by animateColorAsState(
         targetValue = when {
             generating -> palette.nested
@@ -956,7 +1113,7 @@ private fun SendStopButton(
         else -> palette.onSilver
     }
     val interactive = generating || enabled
-    val shape = RoundedCornerShape(radius)
+    val shape = CircleShape
     Box(
         Modifier
             .size(48.dp)
@@ -1010,7 +1167,6 @@ private fun SendStopButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SessionRow(
     session: SessionSummary,
@@ -1022,12 +1178,6 @@ internal fun SessionRow(
     modifier: Modifier = Modifier,
 ) {
     val palette = ObsidianTheme.palette
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
-            false
-        },
-    )
     val background by animateColorAsState(
         targetValue = if (active) palette.nested else palette.card,
         animationSpec = tween(MotionTokens.Durations.SHORT),
@@ -1039,34 +1189,7 @@ internal fun SessionRow(
         label = "sessionBorder",
     )
 
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = enabled,
-        modifier = modifier.padding(vertical = 3.dp),
-        backgroundContent = {
-            // Show the delete hint only while the row is actually swiped.
-            val reveal = dismissState.progress
-            if (reveal > 0.02f) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(palette.error.copy(alpha = (reveal * 0.22f).coerceAtMost(0.22f)))
-                        .padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = null,
-                        tint = palette.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        },
-    ) {
-        Box(Modifier.fillMaxWidth()) {
+    Box(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
             Surface(
                 onClick = onSelect,
                 enabled = enabled,
@@ -1077,7 +1200,7 @@ internal fun SessionRow(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    Modifier.padding(start = 14.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                    Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -1119,27 +1242,34 @@ internal fun SessionRow(
                             }
                         }
                     }
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(6.dp))
                     ObsidianIconButton(
                         icon = Icons.Outlined.Create,
                         contentDescription = "Переименовать",
                         onClick = onRename,
                         enabled = enabled,
-                        tint = palette.textMuted,
-                        size = 28.dp,
-                        iconSize = 14.dp,
+                        container = palette.nested,
+                        borderColor = palette.hairline,
+                        tint = palette.textSecondary,
+                        size = 38.dp,
+                        iconSize = 17.dp,
+                        shape = CircleShape,
                         // Keep list actions lightweight: no per-button press
                         // animation state or graphics layer during flings.
                         pressEffect = false,
                     )
+                    Spacer(Modifier.width(5.dp))
                     ObsidianIconButton(
                         icon = Icons.Outlined.Delete,
                         contentDescription = "Удалить чат",
                         onClick = onDelete,
                         enabled = enabled,
-                        tint = if (active) palette.error.copy(alpha = 0.75f) else palette.textMuted,
-                        size = 28.dp,
-                        iconSize = 14.dp,
+                        container = palette.nested,
+                        borderColor = palette.hairline,
+                        tint = if (active) palette.error.copy(alpha = 0.85f) else palette.textMuted,
+                        size = 38.dp,
+                        iconSize = 17.dp,
+                        shape = CircleShape,
                         pressEffect = false,
                     )
                 }
@@ -1160,7 +1290,6 @@ internal fun SessionRow(
                     )
                 }
             }
-        }
     }
 }
 

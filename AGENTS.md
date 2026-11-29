@@ -77,8 +77,10 @@ OpenAI-совместимые провайдеры. UI — собственна�
   (`buildTurns`/`buildPrompt`, base-cache), загрузка/выгрузка модели.
 - `LlmService.kt` + `LlamaBridge.kt` — Android Service и JNI-мост к llama.cpp
   (`src/main/cpp/llama_jni.cpp`).
-- `Tools.kt` — реестр инструментов (8 шт., файловые — в песочнице
-  `files/sandbox/`, JS — в QuickJS), парсер протокола вызовов.
+- `Tools.kt` — реестр инструментов (10 шт.: `run_python` на базе CPython 3.12,
+  файловые `list_dir`, `read_file`, `write_file`, `edit_file`, `search_files`,
+  `delete_file`, `move_file` в изолированной песочнице каждого чата
+  `files/sandboxes/<sessionId>/`, `get_time`, `http_get`), парсер протокола вызовов.
 - `Thinking.kt` — разделение блоков `<think>` и видимого ответа.
 - `ChatStore.kt` — сессии в `files/sessions.json`.
 - `cloud/` — `CloudClient` (SSE), `CloudWire` (wire-формат), `CloudStore`
@@ -96,6 +98,8 @@ OpenAI-совместимые провайдеры. UI — собственна�
     только у последнего ответа ассистента;
   - `chat/` — `Messages.kt` (баблы, markdown, блоки инструментов),
     `Markdown.kt`;
+  - `sandbox/` — `SandboxSheet.kt` (файловый менеджер песочницы чата, редактор
+    кода с номерами строк, запуск `.py` и консоль Python 3.12, импорт/экспорт);
   - `models/`, `settings/` — шторки выбора модели и настроек.
 
 ## Инварианты — не нарушать

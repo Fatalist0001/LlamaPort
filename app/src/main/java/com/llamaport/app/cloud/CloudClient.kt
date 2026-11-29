@@ -37,6 +37,9 @@ data class CloudChatRequest(
     val topK: Int,
     val maxTokens: Int,
     val compat: CloudCompat,
+    /** OpenAI-style tool definitions; null disables native function calling. */
+    val tools: JSONArray? = null,
+    val toolChoice: String? = null,
 )
 
 data class CloudChatResult(
@@ -246,6 +249,8 @@ class CloudClient(
                 topK = request.topK,
                 maxTokens = request.maxTokens,
                 compat = compat,
+                tools = request.tools,
+                toolChoice = request.toolChoice,
             )
             logger(
                 "chat ${request.model} attempt=${attempt + 1} stream=${compat.stream} " +
@@ -340,6 +345,7 @@ class CloudClient(
             topP = true,
             maxTokensField = MaxTokensField.Auto,
             stream = false,
+            nativeTools = compat.nativeTools,
             checkedAt = compat.checkedAt,
         )
         var checked = initial
@@ -471,6 +477,7 @@ class CloudClient(
             if (event.done) break
             event.reasoning?.let { accumulator.reasoning(it) }
             event.content?.let { accumulator.content(it) }
+            if (event.toolCalls.isNotEmpty()) accumulator.toolCalls(event.toolCalls)
             if (event.promptTokens > 0) accumulator.promptTokens = event.promptTokens
             if (event.completionTokens > 0) accumulator.completionTokens = event.completionTokens
         }
@@ -498,6 +505,8 @@ class CloudClient(
             ?: CloudWire.contentOf(message, "reasoning")
         reasoning?.let { accumulator.reasoning(it) }
         CloudWire.contentOf(message, "content")?.let { accumulator.content(it) }
+        val calls = CloudWire.toolCallDeltas(message)
+        if (calls.isNotEmpty()) accumulator.toolCalls(calls)
         json.optJSONObject("usage")?.let { usage ->
             accumulator.promptTokens = usage.optInt("prompt_tokens", 0)
             accumulator.completionTokens = usage.optInt("completion_tokens", 0)
@@ -513,6 +522,8 @@ class CloudClient(
         private val text = StringBuilder()
         private var reasoningOpen = false
         private var contentDeltas = 0
+        private val nativeCalls = LinkedHashMap<Int, StringBuilder>()
+        private val nativeNames = LinkedHashMap<Int, String>()
         var promptTokens = 0
         var completionTokens = 0
 
@@ -539,10 +550,46 @@ class CloudClient(
             emit(chunk)
         }
 
+        /**
+         * Collects native tool calls. Names and arguments arrive in fragments
+         * across deltas (arguments are almost always split), so they are joined
+         * per index and only rendered into the canonical text marker once the
+         * stream ends. The marker is not emitted as a delta, so the answer the
+         * user watches never shows it.
+         */
+        fun toolCalls(deltas: List<ToolCallDelta>) {
+            for (delta in deltas) {
+                val arguments = nativeCalls.getOrPut(delta.index) { StringBuilder() }
+                arguments.append(delta.arguments)
+                if (delta.name.isNotBlank()) {
+                    val known = nativeNames[delta.index].orEmpty()
+                    if (known.isEmpty() || known.contains(delta.name)) {
+                        nativeNames[delta.index] = delta.name
+                    } else if (delta.name != known) {
+                        nativeNames[delta.index] = known + delta.name
+                    }
+                }
+            }
+        }
+
         fun finish(): String {
             if (reasoningOpen) {
                 reasoningOpen = false
                 text.append(THINK_CLOSE)
+            }
+            for ((index, name) in nativeNames) {
+                if (name.isBlank()) continue
+                val raw = nativeCalls[index]?.toString().orEmpty().trim()
+                val args = when {
+                    raw.isEmpty() -> "{}"
+                    raw.startsWith("{") || raw.startsWith("[") -> raw
+                    else -> raw
+                }
+                if (text.isNotEmpty() && !text.endsWith("\n")) text.append('\n')
+                text.append("<tool_call>{\"name\":\"").append(name).append("\",\"arguments\":")
+                text.append(args)
+                text.append("}</tool_call>")
+                contentDeltas++
             }
             return text.toString()
         }

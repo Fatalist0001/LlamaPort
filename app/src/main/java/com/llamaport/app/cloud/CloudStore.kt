@@ -130,6 +130,7 @@ class CloudStore(
             topP = obj.optBoolean("topP", true),
             maxTokensField = MaxTokensField.fromWire(obj.optString("maxTokens", MaxTokensField.Auto.wire)),
             stream = obj.optBoolean("stream", true),
+            nativeTools = obj.optBoolean("nativeTools", true),
             checkedAt = obj.optLong("checkedAt", 0L),
         )
     }
@@ -140,6 +141,7 @@ class CloudStore(
         put("topP", compat.topP)
         put("maxTokens", compat.maxTokensField.wire)
         put("stream", compat.stream)
+        put("nativeTools", compat.nativeTools)
         put("checkedAt", compat.checkedAt)
     }
 }

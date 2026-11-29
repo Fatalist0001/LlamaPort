@@ -46,6 +46,11 @@ data class CloudCompat(
     val maxTokensField: MaxTokensField = MaxTokensField.Auto,
     /** `stream: true`; a handful of proxies only support non-streamed replies. */
     val stream: Boolean = true,
+    /**
+     * Send the OpenAI `tools` array so the API can use native function calling.
+     * Downgraded to false when the provider rejects the field.
+     */
+    val nativeTools: Boolean = true,
     /** Epoch millis of the last explicit compatibility check, 0 when never. */
     val checkedAt: Long = 0L,
 )

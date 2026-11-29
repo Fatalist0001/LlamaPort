@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -121,6 +122,8 @@ fun AsciiRobot(
     pulse: Float = 0f,
     active: Boolean = true,
     lively: Boolean = false,
+    event: RobotEventPacket? = null,
+    scrollDirection: Int = 0,
     onTap: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
 ) {
@@ -136,71 +139,209 @@ fun AsciiRobot(
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
 
-    // --- performance scheduler state --------------------------------------
-    // One weighted catalogue of idle gestures and tap reactions (see
-    // [RobotPerformance]). Runs only while the robot is lively, on screen and
-    // in a state that has nothing more important to say.
-    val performs = lively && active && !reduced &&
-        (state == RobotState.Idle || state == RobotState.Sleeping)
+    // --- two-layer performance scheduler state ----------------------------
+    // Layer 1 (Ambient & Active-State Pools):
+    //   - Idle -> 20 ambient idle gestures
+    //   - Sleeping -> 6 ambient sleep gestures
+    //   - Generating -> 6 varied speaking gestures (eyes, head, nods, line tracking)
+    //   - Thinking -> 5 varied reasoning gestures
+    //   - Loading -> 4 subtle charging gestures
+    //   - Error -> 5 varied error meltdowns
+    // Layer 2 (Priority Interactive Actions):
+    //   - Direct tap reactions (16 variants, aimed at the tap coordinates)
+    //   - Discrete UI/chat events ([RobotEvent], 4-5 variants each)
     val random = remember { Random(System.nanoTime()) }
 
     var idleAction by remember { mutableStateOf<IdleAction?>(null) }
-    var idleStartFrame by remember { mutableIntStateOf(0) }
-    var idleTicks by remember { mutableIntStateOf(1) }
     var idleCycle by remember { mutableStateOf<List<IdleAction>>(emptyList()) }
 
+    var sleepAction by remember { mutableStateOf<SleepAction?>(null) }
+    var sleepCycle by remember { mutableStateOf<List<SleepAction>>(emptyList()) }
+
+    var speakingAction by remember { mutableStateOf<SpeakingAction?>(null) }
+    var speakingCycle by remember { mutableStateOf<List<SpeakingAction>>(emptyList()) }
+
+    var thinkingAction by remember { mutableStateOf<ThinkingAction?>(null) }
+    var thinkingCycle by remember { mutableStateOf<List<ThinkingAction>>(emptyList()) }
+
+    var loadingAction by remember { mutableStateOf<LoadingAction?>(null) }
+    var loadingCycle by remember { mutableStateOf<List<LoadingAction>>(emptyList()) }
+
+    var errorAction by remember { mutableStateOf<ErrorAction?>(null) }
+    var errorCycle by remember { mutableStateOf<List<ErrorAction>>(emptyList()) }
+
+    var ambientStartFrame by remember { mutableIntStateOf(0) }
+    var ambientTicks by remember { mutableIntStateOf(1) }
+
     var tapReaction by remember { mutableStateOf<TapReaction?>(null) }
-    var reactionStartFrame by remember { mutableIntStateOf(0) }
-    var reactionTicks by remember { mutableIntStateOf(1) }
     var reactionCycle by remember { mutableStateOf<List<TapReaction>>(emptyList()) }
     var tapX by remember { mutableFloatStateOf(0f) }
     var tapY by remember { mutableFloatStateOf(0f) }
 
-    var resumeAtFrame by remember { mutableIntStateOf(-1) }
+    var eventAction by remember { mutableStateOf<EventAction?>(null) }
+    val eventCycles = remember { HashMap<RobotEvent, List<EventAction>>() }
+    var lastEventId by remember { mutableLongStateOf(event?.id ?: 0L) }
 
-    // --- single animation ticker (~20 fps) + scheduler -------------------
-    // The ticker is the only animation clock: breathing, scramble, state
-    // overlays and the performance scheduler all derive from it, so the robot
-    // never invalidates at display rate. The scheduler steps in the same loop
-    // so a state change never leaves a coroutine holding a stale mood.
+    var reactionStartFrame by remember { mutableIntStateOf(0) }
+    var reactionTicks by remember { mutableIntStateOf(1) }
+
+    var scrollVariant by remember { mutableIntStateOf(0) }
+    LaunchedEffect(scrollDirection) {
+        if (scrollDirection != 0) scrollVariant++
+    }
+
+    var resumeAtFrame by remember { mutableIntStateOf(-1) }
     var frame by remember { mutableIntStateOf(0) }
     val liveState by rememberUpdatedState(state)
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun clearAmbientClips() {
+        idleAction = null
+        sleepAction = null
+        speakingAction = null
+        thinkingAction = null
+        loadingAction = null
+        errorAction = null
+    }
+
+    fun hasAmbientClip(): Boolean =
+        idleAction != null ||
+            sleepAction != null ||
+            speakingAction != null ||
+            thinkingAction != null ||
+            loadingAction != null ||
+            errorAction != null
+
+    // When the robot state changes, switch immediately to the new state's
+    // animation pool instead of finishing a stale clip from the previous mood.
+    LaunchedEffect(state) {
+        clearAmbientClips()
+        val isActiveState = state != RobotState.Idle && state != RobotState.Sleeping
+        resumeAtFrame = if (isActiveState) frame else -1
+    }
+
+    // Discrete UI/chat event trigger: picks the next variant from the event's
+    // shuffled bag so consecutive identical events play different animations.
+    LaunchedEffect(event?.id) {
+        val pkt = event ?: return@LaunchedEffect
+        if (pkt.id == lastEventId) return@LaunchedEffect
+        lastEventId = pkt.id
+        if (reduced) return@LaunchedEffect
+        var bag = eventCycles[pkt.event].orEmpty()
+        if (bag.isEmpty()) {
+            bag = RobotPerformance.eventCycle(pkt.event, random)
+        }
+        if (bag.isEmpty()) return@LaunchedEffect
+        val chosen = bag.first()
+        eventCycles[pkt.event] = bag.drop(1)
+        eventAction = chosen
+        tapReaction = null
+        reactionStartFrame = frame
+        reactionTicks = RobotPerformance.ticksFor(chosen.durationMs)
+        clearAmbientClips()
+    }
+
+    // --- single animation ticker (~20 fps) + scheduler -------------------
     LaunchedEffect(active, reduced, lively, lifecycleOwner) {
         if (!active || reduced) return@LaunchedEffect
-        // Tie the only animation clock to STARTED: when the app is backgrounded
-        // the ticker is cancelled and revived on return. Gestures run at 60 ms;
-        // between them the robot only breathes, so the tick slows to 120 ms.
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val motion = tapReaction != null || idleAction != null
+                val curState = liveState
+                val isFunctionalState =
+                    curState != RobotState.Idle && curState != RobotState.Sleeping
+                val motion = tapReaction != null ||
+                    eventAction != null ||
+                    hasAmbientClip() ||
+                    isFunctionalState
                 delay(if (motion) TICK_MS else IDLE_TICK_MS)
                 frame++
-                val sleeping = liveState == RobotState.Sleeping
-                val performsNow = lively &&
-                    (liveState == RobotState.Idle || sleeping)
-                if (!performsNow) continue
-                if (tapReaction != null) {
+
+                // Priority layer: tap reaction or discrete event clip.
+                if (tapReaction != null || eventAction != null) {
                     if (frame >= reactionStartFrame + reactionTicks) {
                         tapReaction = null
-                        resumeAtFrame = frame + RobotPerformance.reactionResumeTicks(random)
+                        eventAction = null
+                        resumeAtFrame = if (isFunctionalState) {
+                            frame + RobotPerformance.activeStatePauseTicks(random)
+                        } else {
+                            frame + RobotPerformance.reactionResumeTicks(random)
+                        }
                     }
-                } else if (idleAction != null) {
-                    if (frame >= idleStartFrame + idleTicks) {
-                        idleAction = null
-                        resumeAtFrame = frame + RobotPerformance.pauseTicks(random, sleeping)
+                    continue
+                }
+
+                // Ambient / Active-state layer:
+                // Functional states (Generating, Thinking, Loading, Error)
+                // always animate their varied pools; Idle/Sleeping animate
+                // when [lively] is enabled.
+                if (!isFunctionalState && !lively) continue
+
+                if (hasAmbientClip()) {
+                    if (frame >= ambientStartFrame + ambientTicks) {
+                        clearAmbientClips()
+                        resumeAtFrame = when (curState) {
+                            RobotState.Idle -> frame + RobotPerformance.pauseTicks(random, sleeping = false)
+                            RobotState.Sleeping -> frame + RobotPerformance.pauseTicks(random, sleeping = true)
+                            else -> frame + RobotPerformance.activeStatePauseTicks(random)
+                        }
                     }
                 } else if (resumeAtFrame < 0) {
-                    resumeAtFrame = frame + RobotPerformance.firstDelayTicks(random)
-                } else if (frame >= resumeAtFrame) {
-                    if (idleCycle.isEmpty()) {
-                        idleCycle = RobotPerformance.idleCycle(random, sleeping)
+                    resumeAtFrame = if (isFunctionalState) {
+                        frame
+                    } else {
+                        frame + RobotPerformance.firstDelayTicks(random)
                     }
-                    val action = idleCycle.first()
-                    idleCycle = idleCycle.drop(1)
-                    idleAction = action
-                    idleStartFrame = frame
-                    idleTicks = RobotPerformance.ticksFor(action.durationMs)
+                } else if (frame >= resumeAtFrame) {
+                    ambientStartFrame = frame
+                    when (curState) {
+                        RobotState.Idle -> {
+                            if (idleCycle.isEmpty()) idleCycle = RobotPerformance.idleCycle(random)
+                            val next = idleCycle.first()
+                            idleCycle = idleCycle.drop(1)
+                            idleAction = next
+                            ambientTicks = RobotPerformance.ticksFor(next.durationMs)
+                        }
+
+                        RobotState.Sleeping -> {
+                            if (sleepCycle.isEmpty()) sleepCycle = RobotPerformance.sleepCycle(random)
+                            val next = sleepCycle.first()
+                            sleepCycle = sleepCycle.drop(1)
+                            sleepAction = next
+                            ambientTicks = RobotPerformance.ticksFor(next.durationMs)
+                        }
+
+                        RobotState.Generating -> {
+                            if (speakingCycle.isEmpty()) speakingCycle = RobotPerformance.speakingCycle(random)
+                            val next = speakingCycle.first()
+                            speakingCycle = speakingCycle.drop(1)
+                            speakingAction = next
+                            ambientTicks = RobotPerformance.ticksFor(next.durationMs)
+                        }
+
+                        RobotState.Thinking -> {
+                            if (thinkingCycle.isEmpty()) thinkingCycle = RobotPerformance.thinkingCycle(random)
+                            val next = thinkingCycle.first()
+                            thinkingCycle = thinkingCycle.drop(1)
+                            thinkingAction = next
+                            ambientTicks = RobotPerformance.ticksFor(next.durationMs)
+                        }
+
+                        RobotState.Loading -> {
+                            if (loadingCycle.isEmpty()) loadingCycle = RobotPerformance.loadingCycle(random)
+                            val next = loadingCycle.first()
+                            loadingCycle = loadingCycle.drop(1)
+                            loadingAction = next
+                            ambientTicks = RobotPerformance.ticksFor(next.durationMs)
+                        }
+
+                        RobotState.Error -> {
+                            if (errorCycle.isEmpty()) errorCycle = RobotPerformance.errorCycle(random)
+                            val next = errorCycle.first()
+                            errorCycle = errorCycle.drop(1)
+                            errorAction = next
+                            ambientTicks = RobotPerformance.ticksFor(next.durationMs)
+                        }
+                    }
                 }
             }
         }
@@ -270,12 +411,12 @@ fun AsciiRobot(
         label = "robotBodyColor",
     )
 
-    // Leaving a performant state (or losing the screen) clears any action so
-    // a stale pose never leaks into Loading/Generating.
-    LaunchedEffect(performs) {
-        if (!performs) {
-            idleAction = null
+    // Leaving the screen or enabling reduced motion clears any running action.
+    LaunchedEffect(active, reduced) {
+        if (!active || reduced) {
+            clearAmbientClips()
             tapReaction = null
+            eventAction = null
             resumeAtFrame = -1
         }
     }
@@ -285,7 +426,7 @@ fun AsciiRobot(
         onTap?.invoke()
         // Feedback even with reduced motion or in a non-performing state.
         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (!performs) return
+        if (!active || reduced) return
         // Normalise the tap relative to the robot centre: the reaction looks
         // towards where the user actually touched.
         if (canvasPx.width > 0 && offset != null) {
@@ -303,9 +444,10 @@ fun AsciiRobot(
         val reaction = reactionCycle.first()
         reactionCycle = reactionCycle.drop(1)
         tapReaction = reaction
+        eventAction = null
         reactionStartFrame = frame
         reactionTicks = RobotPerformance.ticksFor(reaction.durationMs)
-        idleAction = null
+        clearAmbientClips()
     }
 
     // --- error shake --------------------------------------------------------
@@ -337,7 +479,7 @@ fun AsciiRobot(
                     true
                 }
             }
-            .pointerInput(performs, onTap, onLongPress) {
+            .pointerInput(active, reduced, onTap, onLongPress) {
                 detectTapGestures(
                     onTap = { offset -> handleTap(offset) },
                     onLongPress = {
@@ -365,20 +507,52 @@ fun AsciiRobot(
                 0.25f
             }
             val reaction = tapReaction
-            val idle = idleAction
+            val evAction = eventAction
+            val reactionProgress = ((currentFrame - reactionStartFrame).toFloat() / reactionTicks)
+                .coerceIn(0f, 1f)
+            val ambientProgress = ((currentFrame - ambientStartFrame).toFloat() / ambientTicks)
+                .coerceIn(0f, 1f)
+
             val pose = when {
-                !performs -> null
+                reduced -> null
+                scrollDirection != 0 -> RobotPerformance.scrollGazePose(
+                    direction = scrollDirection,
+                    variant = scrollVariant,
+                )
+                !active -> null
                 reaction != null -> RobotPerformance.reactionPose(
                     reaction = reaction,
-                    progress = ((currentFrame - reactionStartFrame).toFloat() / reactionTicks)
-                        .coerceIn(0f, 1f),
+                    progress = reactionProgress,
                     tapX = tapX,
                     tapY = tapY,
                 )
-                idle != null -> RobotPerformance.idlePose(
-                    action = idle,
-                    progress = ((currentFrame - idleStartFrame).toFloat() / idleTicks)
-                        .coerceIn(0f, 1f),
+                evAction != null -> RobotPerformance.eventPose(
+                    action = evAction,
+                    progress = reactionProgress,
+                )
+                speakingAction != null -> RobotPerformance.speakingPose(
+                    action = speakingAction!!,
+                    progress = ambientProgress,
+                )
+                thinkingAction != null -> RobotPerformance.thinkingPose(
+                    action = thinkingAction!!,
+                    progress = ambientProgress,
+                )
+                loadingAction != null -> RobotPerformance.loadingPose(
+                    action = loadingAction!!,
+                    progress = ambientProgress,
+                )
+                errorAction != null -> RobotPerformance.errorPose(
+                    action = errorAction!!,
+                    progress = ambientProgress,
+                )
+                sleepAction != null -> RobotPerformance.sleepPose(
+                    action = sleepAction!!,
+                    progress = ambientProgress,
+                )
+                idleAction != null -> RobotPerformance.idlePose(
+                    action = idleAction!!,
+                    progress = ambientProgress,
                 )
                 else -> null
             }
@@ -589,10 +763,10 @@ private fun DrawScope.drawRobot(
 
                 // --- eyes ---------------------------------------------------
                 for ((index, region) in grid.eyeRegions.withIndex()) {
-                    val w = region.width + 1
                     val h = region.height + 1
                     when {
-                        // Functional states keep their informative overlays.
+                        // Loading fills the eye sockets bottom-up while the
+                        // body/mouth still play subtle charging poses.
                         state == RobotState.Loading -> {
                             val rows = (progress.coerceIn(0f, 1f) * h).roundToInt()
                             for (row in 0 until rows) {
@@ -601,6 +775,25 @@ private fun DrawScope.drawRobot(
                                     cellRect(gx, gy, accentColor, overlayAlpha)
                                 }
                             }
+                        }
+
+                        pose != null -> {
+                            val eyeTint = when {
+                                pose.eyes == EyeExpression.Cross -> errorColor
+                                state == RobotState.Thinking -> accentColor
+                                else -> bodyColor
+                            }
+                            drawEyeExpression(
+                                expression = pose.eyes,
+                                region = region,
+                                pupilX = pose.pupilX,
+                                pupilY = pose.pupilY,
+                                leftEye = index == 0,
+                                cellRect = ::cellRect,
+                                glyphAt = ::glyphAt,
+                                bodyColor = eyeTint,
+                                dimColor = dimColor,
+                            )
                         }
 
                         state == RobotState.Thinking -> {
@@ -624,20 +817,6 @@ private fun DrawScope.drawRobot(
                             }
                         }
 
-                        state == RobotState.Generating -> Unit // mouth only
-
-                        pose != null -> drawEyeExpression(
-                            expression = pose.eyes,
-                            region = region,
-                            pupilX = pose.pupilX,
-                            pupilY = pose.pupilY,
-                            leftEye = index == 0,
-                            cellRect = ::cellRect,
-                            glyphAt = ::glyphAt,
-                            bodyColor = bodyColor,
-                            dimColor = dimColor,
-                        )
-
                         // Sleeping without a performance pose: resting lids.
                         state == RobotState.Sleeping -> {
                             for (gx in region.left..region.right) {
@@ -645,7 +824,7 @@ private fun DrawScope.drawRobot(
                             }
                         }
 
-                        // Plain idle: steady pupils.
+                        // Plain idle / generating fallback: steady pupils.
                         else -> {
                             cellRect(region.left + 1, region.top + 1, bodyColor, 1f)
                             cellRect(region.left + 2, region.top + 1, bodyColor, 1f)
@@ -655,7 +834,7 @@ private fun DrawScope.drawRobot(
 
                 // --- mouths -------------------------------------------------
                 val mouth: MouthExpression? = when {
-                    state == RobotState.Generating -> null
+                    state == RobotState.Generating && pulse > 0.01f -> null
                     pose != null -> pose.mouth
                     else -> null
                 }
@@ -670,7 +849,7 @@ private fun DrawScope.drawRobot(
                 }
 
                 // --- generating: pulsing mouth -----------------------------
-                if (state == RobotState.Generating) {
+                if (state == RobotState.Generating && pulse > 0.01f) {
                     val cols = grid.mouthCols.count()
                     val width = (pulse.coerceIn(0f, 1f) * cols).roundToInt()
                     if (width > 0) {

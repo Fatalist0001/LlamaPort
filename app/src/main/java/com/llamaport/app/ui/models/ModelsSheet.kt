@@ -10,16 +10,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,15 +30,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +63,7 @@ import com.llamaport.app.ui.components.Eyebrow
 import com.llamaport.app.ui.components.Hairline
 import com.llamaport.app.ui.components.ObsidianButton
 import com.llamaport.app.ui.components.ObsidianButtonStyle
+import com.llamaport.app.ui.components.ObsidianDialogButton
 import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianProgressLine
 import com.llamaport.app.ui.components.ObsidianTag
@@ -81,7 +76,6 @@ import com.llamaport.app.ui.motion.Reveal
 import com.llamaport.app.ui.motion.disclosureEnter
 import com.llamaport.app.ui.motion.disclosureExit
 import com.llamaport.app.ui.motion.pressable
-import com.llamaport.app.ui.theme.CardShape
 import com.llamaport.app.ui.theme.EyebrowStyle
 import com.llamaport.app.ui.theme.MonoNumeric
 import com.llamaport.app.ui.theme.MonoSmall
@@ -173,21 +167,11 @@ internal fun ModelsSheet(
             .padding(bottom = 32.dp),
     ) {
         Reveal(index = 0) {
-            Column {
-                Eyebrow(text = "модели", color = palette.textMuted)
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    "Модели",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = palette.textPrimary,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Локальный GGUF-файл или OpenAI-совместимый провайдер.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
-            }
+            Text(
+                "Модели",
+                style = MaterialTheme.typography.headlineSmall,
+                color = palette.textPrimary,
+            )
         }
         Spacer(Modifier.height(16.dp))
 
@@ -217,43 +201,64 @@ internal fun ModelsSheet(
         Spacer(Modifier.height(16.dp))
 
         Reveal(index = 3) {
-            Column {
-                Eyebrow(text = "локальные модели", color = palette.textMuted)
-                Spacer(Modifier.height(7.dp))
-                // Collapsed by default: the file list, the subtitle and the
-                // load progress live behind the disclosure. The status word
-                // and the file count stay visible in the header row.
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .pressable(onClick = { localExpanded = !localExpanded }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "Модели GGUF",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = palette.textPrimary,
+            // Collapsed by default: the file list and the load progress live
+            // behind the disclosure. The status word and the file count stay
+            // visible in the header row.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(PillShape)
+                    .background(palette.card)
+                    .border(
+                        1.dp,
+                        if (localExpanded || (state.activeCloud == null && state.modelLoaded)) {
+                            palette.silver.copy(alpha = 0.28f)
+                        } else {
+                            palette.hairline
+                        },
+                        PillShape,
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (state.activeCloud == null && state.loadingModel) {
-                        StateDot(color = palette.silver, size = 5.dp, pulse = true)
-                        Spacer(Modifier.width(7.dp))
-                        Text("ЗАГРУЗКА", style = MonoSmall, color = palette.silver)
-                    } else if (state.activeCloud == null && state.modelLoaded) {
-                        StateDot(color = palette.success, size = 5.dp)
-                        Spacer(Modifier.width(7.dp))
-                        Text("В ПАМЯТИ", style = MonoSmall, color = palette.success)
-                    } else if (state.activeCloud != null) {
-                        Text("ОТКЛЮЧЕНЫ", style = MonoSmall, color = palette.textMuted)
-                    } else if (state.models.isNotEmpty()) {
-                        Text(
-                            "${state.models.size} МОД.",
-                            style = MonoSmall,
-                            color = palette.textMuted,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    DisclosureChevron(expanded = localExpanded)
+                    .pressable(onClick = { localExpanded = !localExpanded })
+                    .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Модели GGUF",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                )
+                Spacer(Modifier.weight(1f))
+                if (state.activeCloud == null && state.loadingModel) {
+                    StateDot(color = palette.silver, size = 5.dp, pulse = true)
+                    Spacer(Modifier.width(7.dp))
+                    Text("ЗАГРУЗКА", style = MonoSmall, color = palette.silver)
+                } else if (state.activeCloud == null && state.modelLoaded) {
+                    StateDot(color = palette.success, size = 5.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text("В ПАМЯТИ", style = MonoSmall, color = palette.success)
+                } else if (state.activeCloud != null) {
+                    Text("ОТКЛЮЧЕНЫ", style = MonoSmall, color = palette.textMuted)
+                } else if (state.models.isNotEmpty()) {
+                    Text(
+                        "${state.models.size} МОД.",
+                        style = MonoSmall,
+                        color = palette.textMuted,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(palette.nested)
+                        .border(1.dp, palette.hairline, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DisclosureChevron(
+                        expanded = localExpanded,
+                        tint = if (localExpanded) palette.silver else palette.textSecondary,
+                    )
                 }
             }
         }
@@ -264,17 +269,19 @@ internal fun ModelsSheet(
             exit = disclosureExit(),
         ) {
             Column {
-                Spacer(Modifier.height(4.dp))
-                val localSubtitle = if (state.activeCloud != null) {
-                    "Сейчас активна облачная модель: локальные файлы не занимают память."
-                } else {
-                    state.modelInfo ?: "Выберите файл модели, чтобы загрузить её в память"
+                val localSubtitle = when {
+                    state.activeCloud != null -> "Активна облачная модель — локальные файлы не в памяти."
+                    state.modelInfo != null -> state.modelInfo
+                    else -> null
                 }
-                Text(
-                    localSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
+                if (localSubtitle != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        localSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
                 if (state.loadingModel) {
                     Spacer(Modifier.height(12.dp))
                     ObsidianProgressLine(
@@ -316,13 +323,6 @@ internal fun ModelsSheet(
                             style = MaterialTheme.typography.titleSmall,
                             color = palette.textPrimary,
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Нажмите «Добавить», чтобы выбрать .gguf файл, " +
-                                "или подключите облачного провайдера выше.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textSecondary,
-                        )
                     }
                 } else {
                     state.models.forEachIndexed { index, file ->
@@ -343,7 +343,7 @@ internal fun ModelsSheet(
                         // delete callback onto a neighbouring card.
                         key(file.absolutePath) {
                             Reveal(index = 4 + index) {
-                                SwipeableModelCard(
+                                ModelCard(
                                     file = file,
                                     mmproj = mmproj,
                                     active = active,
@@ -371,13 +371,10 @@ internal fun ModelsSheet(
 
         if (state.projectors.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
-            Eyebrow(text = "проекторы", color = palette.textMuted)
-            Spacer(Modifier.height(6.dp))
-            Text("mmproj", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-            Spacer(Modifier.height(4.dp))
+            Text("Проекторы mmproj", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+            Spacer(Modifier.height(2.dp))
             Text(
-                "Подключаются автоматически к модели с совпадающим именем " +
-                    "(например, mmproj-LFM3-Omni-2B-Q4_K_M.gguf).",
+                "Подключаются автоматически по имени модели",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textSecondary,
             )
@@ -418,11 +415,7 @@ internal fun ModelsSheet(
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = palette.card,
             title = {
-                Column {
-                    Eyebrow(text = "хранилище", color = palette.textMuted)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Удалить файл?", style = MaterialTheme.typography.titleLarge)
-                }
+                Text("Удалить файл?", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Text(
@@ -433,110 +426,37 @@ internal fun ModelsSheet(
                 )
             },
             confirmButton = {
-                TextButton(
+                ObsidianDialogButton(
+                    text = "Удалить",
                     onClick = {
                         onDelete(file)
                         pendingDelete = null
                     },
-                ) {
-                    Text("Удалить", color = palette.error)
-                }
+                    destructive = true,
+                )
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text("Отмена", color = palette.textSecondary)
-                }
+                ObsidianDialogButton(
+                    text = "Отмена",
+                    onClick = { pendingDelete = null },
+                )
             },
         )
     }
 }
 
 /**
- * Model card: name, technical tags, RAM estimate, fit and state. Tap loads,
- * long-press (or swipe) asks to delete.
+ * Local model pill button (2x height of cloud model pills): single-line name,
+ * compact technical tags, RAM estimate, and circular delete button.
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SwipeableModelCard(
-    file: File,
-    mmproj: File?,
-    active: Boolean,
-    loading: Boolean,
-    dimmed: Boolean,
-    vision: Boolean,
-    audio: Boolean,
-    needMb: Long,
-    approximate: Boolean,
-    availMb: Long,
-    enabled: Boolean,
-    successTick: Int,
-    onLoad: () -> Unit,
-    onDeleteRequest: () -> Unit,
-) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) onDeleteRequest()
-            false
-        },
-    )
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = enabled,
-        modifier = Modifier
-            .padding(vertical = 4.dp)
-            .graphicsLayer { alpha = if (dimmed) 0.42f else 1f },
-        backgroundContent = {
-            // Show the delete hint only while the card is actually swiped.
-            val reveal = dismissState.progress
-            if (reveal > 0.02f) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .clip(CardShape)
-                        .background(
-                            ObsidianTheme.palette.error.copy(
-                                alpha = (reveal * 0.24f).coerceAtMost(0.24f),
-                            ),
-                        )
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = null,
-                        tint = ObsidianTheme.palette.error,
-                    )
-                }
-            }
-        },
-    ) {
-        ModelCard(
-            file = file,
-            mmproj = mmproj,
-            active = active,
-            loading = loading,
-            vision = vision,
-            audio = audio,
-            needMb = needMb,
-            approximate = approximate,
-            availMb = availMb,
-            enabled = enabled,
-            successTick = successTick,
-            onLoad = onLoad,
-            onDeleteRequest = onDeleteRequest,
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ModelCard(
     file: File,
     mmproj: File?,
     active: Boolean,
     loading: Boolean,
+    dimmed: Boolean,
     vision: Boolean,
     audio: Boolean,
     needMb: Long,
@@ -562,75 +482,101 @@ private fun ModelCard(
         null -> null
     }
     val background = when {
-        loading -> palette.nested
-        active -> palette.nested
-        else -> palette.card
+        loading -> palette.silver.copy(alpha = 0.12f)
+        active -> palette.silver.copy(alpha = 0.14f)
+        else -> palette.nested
     }
     val border by animateColorAsState(
         targetValue = when {
-            loading -> palette.silver.copy(alpha = 0.62f)
-            active -> palette.silver.copy(alpha = 0.42f)
-            else -> palette.hairline
+            loading -> palette.silver.copy(alpha = 0.65f)
+            active -> palette.silver.copy(alpha = 0.55f)
+            else -> palette.hairlineStrong
         },
         animationSpec = tween(MotionTokens.Durations.ENTER),
         label = "modelCardBorder",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val reduced = LocalReducedMotion.current
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) MotionTokens.PRESSED_SCALE else 1f,
+        animationSpec = MotionTokens.Springs.Press,
+        label = "modelCardScale",
     )
 
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(CardShape)
-            .background(
-                Brush.verticalGradient(listOf(background, palette.card)),
-            )
-            .border(1.dp, border, CardShape)
+            .padding(vertical = 4.dp)
+            .height(100.dp)
+            .graphicsLayer {
+                alpha = if (dimmed) 0.42f else 1f
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(PillShape)
+            .background(background)
+            .border(1.dp, border, PillShape)
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = ripple(),
                 enabled = enabled,
                 onClick = onLoad,
                 onLongClick = onDeleteRequest,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.Top) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 Modifier
-                    .size(34.dp)
-                    .clip(MaterialTheme.shapes.extraSmall)
-                    .background(palette.elevated.copy(alpha = 0.7f))
-                    .border(1.dp, palette.hairline, MaterialTheme.shapes.extraSmall),
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (active || loading) palette.silver.copy(alpha = 0.18f) else palette.card)
+                    .border(
+                        1.dp,
+                        if (active || loading) palette.silver.copy(alpha = 0.45f) else palette.hairline,
+                        CircleShape,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     AppIcons.Document,
                     contentDescription = null,
                     tint = if (active || loading) palette.silver else palette.textSecondary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         file.name,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary,
-                        fontWeight = if (active || loading) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (active || loading) FontWeight.SemiBold else FontWeight.Medium,
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    when {
-                        loading -> StateDot(color = palette.silver, size = 6.dp, pulse = true)
-                        active -> ActiveTag()
+                    if (loading || active) {
+                        Spacer(Modifier.width(6.dp))
+                        if (loading) {
+                            StateDot(color = palette.silver, size = 6.dp, pulse = true)
+                        } else {
+                            ActiveTag()
+                        }
                     }
                 }
-                Spacer(Modifier.height(7.dp))
-                FlowRow(
+                Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ObsidianTag(formatSize(file.length()).uppercase().replace(" ", " "))
                     quantLabel(file.name)?.let { ObsidianTag(it) }
@@ -638,44 +584,36 @@ private fun ModelCard(
                     if (vision) FeatureTag(AppIcons.Image, "зрение")
                     if (audio) FeatureTag(AppIcons.Audio, "аудио")
                 }
-                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "ПАМЯТЬ",
-                        style = EyebrowStyle,
-                        color = palette.textMuted,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = (if (approximate) "≈ " else "") + "нужно ${formatRam(needMb)}",
+                        text = (if (approximate) "≈ " else "") + formatRam(needMb),
                         style = MonoSmall,
                         color = palette.textSecondary,
                         maxLines = 1,
                     )
                     if (fitLabel != null) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         StateDot(color = fitColor, size = 4.dp)
                         Spacer(Modifier.width(4.dp))
                         Text(
                             fitLabel,
                             style = MonoSmall,
                             color = fitColor,
+                            maxLines = 1,
                             fontWeight = if (fit == Fit.NoFit) FontWeight.Medium else FontWeight.Normal,
                         )
                     }
-                }
-                if (mmproj != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "MMPROJ · ${mmproj.name}",
-                        style = MonoSmall,
-                        color = palette.silverDim,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (mmproj != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "+ mmproj",
+                            style = MonoSmall,
+                            color = palette.silverDim,
+                            maxLines = 1,
+                        )
+                    }
                 }
                 if (loading) {
-                    Spacer(Modifier.height(9.dp))
                     ObsidianProgressLine(
                         progress = null,
                         modifier = Modifier.fillMaxWidth().height(2.dp),
@@ -685,6 +623,20 @@ private fun ModelCard(
                     )
                 }
             }
+            Spacer(Modifier.width(10.dp))
+            ObsidianIconButton(
+                icon = Icons.Outlined.Delete,
+                contentDescription = "Удалить модель",
+                onClick = onDeleteRequest,
+                enabled = enabled,
+                container = palette.card,
+                borderColor = palette.hairline,
+                tint = palette.textMuted,
+                size = 40.dp,
+                iconSize = 18.dp,
+                shape = CircleShape,
+                pressEffect = false,
+            )
         }
         SilverPulseOverlay(
             trigger = successTick,
@@ -701,13 +653,13 @@ private fun ActiveTag() {
     Row(
         Modifier
             .clip(PillShape)
-            .background(palette.silver.copy(alpha = 0.12f))
-            .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .background(palette.silver.copy(alpha = 0.18f))
+            .border(1.dp, palette.silver.copy(alpha = 0.45f), PillShape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StateDot(color = palette.silver, size = 3.dp)
-        Spacer(Modifier.width(5.dp))
+        StateDot(color = palette.silver, size = 4.dp)
+        Spacer(Modifier.width(4.dp))
         Text("АКТИВНА", style = EyebrowStyle, color = palette.silver)
     }
 }
@@ -745,10 +697,11 @@ private fun ProjectorRow(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .clip(MaterialTheme.shapes.small)
+            .heightIn(min = 52.dp)
+            .clip(PillShape)
             .background(palette.card)
-            .border(1.dp, palette.hairline, MaterialTheme.shapes.small)
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            .border(1.dp, palette.hairline, PillShape)
+            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -772,14 +725,19 @@ private fun ProjectorRow(
                 color = palette.textMuted,
             )
         }
+        Spacer(Modifier.width(6.dp))
         ObsidianIconButton(
             icon = Icons.Outlined.Delete,
             contentDescription = "Удалить mmproj",
             onClick = onDelete,
             enabled = enabled,
+            container = palette.nested,
+            borderColor = palette.hairline,
             tint = palette.textSecondary,
-            size = 36.dp,
+            size = 40.dp,
             iconSize = 18.dp,
+            shape = CircleShape,
+            pressEffect = false,
         )
     }
 }

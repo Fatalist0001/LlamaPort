@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -316,23 +317,24 @@ private fun CodeBlock(block: MdBlock.Code, palette: ObsidianPalette) {
             if (block.code.isNotBlank()) {
                 Row(
                     Modifier
+                        .heightIn(min = 34.dp)
                         .clip(PillShape)
-                        .background(palette.codeInlineBackground.copy(alpha = 0.55f))
+                        .background(palette.codeInlineBackground.copy(alpha = 0.7f))
                         .border(1.dp, palette.codeBorder, PillShape)
                         .pressable(hapticsEnabled = true) {
                             clipboard.setText(AnnotatedString(block.code))
                             copied = true
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
                         contentDescription = null,
                         tint = if (copied) palette.codeString else palette.codeMuted,
-                        modifier = Modifier.width(12.dp).height(12.dp),
+                        modifier = Modifier.width(14.dp).height(14.dp),
                     )
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = if (copied) "ГОТОВО" else "КОПИРОВАТЬ",
                         style = EyebrowStyle,

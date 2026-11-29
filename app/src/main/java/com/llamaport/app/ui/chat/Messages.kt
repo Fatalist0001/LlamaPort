@@ -49,7 +49,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -57,10 +56,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -85,12 +86,14 @@ import com.llamaport.app.MarkdownText
 import com.llamaport.app.MessageMetrics
 import com.llamaport.app.StreamingAnswer
 import com.llamaport.app.ThinkingParts
+import com.llamaport.app.ToolCallParser
 import com.llamaport.app.UiState
 import com.llamaport.app.robotStateFor
 import com.llamaport.app.splitThinking
 import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.ui.components.Eyebrow
 import com.llamaport.app.ui.components.Hairline
+import com.llamaport.app.ui.components.ObsidianDialogButton
 import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.SilverShimmerLine
@@ -101,6 +104,8 @@ import com.llamaport.app.ui.motion.disclosureExit
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.pressable
 import com.llamaport.app.ui.robot.AsciiRobot
+import com.llamaport.app.ui.robot.RobotEvent
+import com.llamaport.app.ui.robot.RobotEventBus
 import com.llamaport.app.ui.robot.RobotState
 import com.llamaport.app.ui.robot.rememberLoadFill
 import com.llamaport.app.ui.theme.ChatBubbleShape
@@ -137,7 +142,9 @@ internal fun MessageList(
     scrollRequest: Int,
     robotState: RobotState,
     loadingModel: Boolean,
+    robotEvents: RobotEventBus,
     onRobotLongPress: () -> Unit,
+    onOpenSandbox: (String?) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -146,27 +153,42 @@ internal fun MessageList(
     // each scroll start/stop. Effects read `.value`, the jump button observes
     // it internally so only that button redraws.
     val autoFollow = remember { mutableStateOf(true) }
-    val programmatic = remember { mutableStateOf(false) }
+    // The message list is captured by long-lived effects (the live-token
+    // collector never restarts). Reading a stale snapshot here was the cause of
+    // a long chat snapping to a message from the moment the effect started, so
+    // every effect reads the current value through this holder.
+    val latestMessages = rememberUpdatedState(messages)
+    // Number of programmatic scrolls in flight. Our own scrolls must not be
+    // mistaken for a user gesture that turns auto-follow off.
+    val scrollInFlight = remember { mutableIntStateOf(0) }
 
     suspend fun jumpToBottom() {
-        if (messages.isEmpty()) return
-        programmatic.value = true
+        val current = latestMessages.value
+        if (current.isEmpty()) return
+        val target = current.lastIndex
+        scrollInFlight.value++
         try {
             // While a long answer streams in, its item is taller than the
-            // viewport. Re-aligning the item every token (scrollToItem, then a
-            // frame, then scrollBy) made the answer jump between its top and
-            // its bottom on every token. When the tail is already on screen,
-            // just follow the growing edge by the missing pixels instead.
+            // viewport. Re-aligning the item on every token (scrollToItem, then a
+            // frame, then scrollBy) made the answer jump between its top and its
+            // bottom. When the tail is already on screen, just follow the growing
+            // edge by the missing pixels instead.
             val info = listState.layoutInfo
             val tail = info.visibleItemsInfo.lastOrNull()
-            if (tail == null || tail.index != messages.lastIndex) {
-                listState.scrollToItem(messages.lastIndex)
+            if (tail == null || tail.index != target) {
+                listState.scrollToItem(target)
             }
-            val end = listState.layoutInfo.visibleItemsInfo.lastOrNull() ?: return
-            val delta = (end.offset + end.size) - listState.layoutInfo.viewportEndOffset
-            if (delta > 0) listState.scrollBy(delta.toFloat())
+            repeat(2) {
+                val end = listState.layoutInfo.visibleItemsInfo.lastOrNull() ?: return@repeat
+                val delta = (end.offset + end.size) - listState.layoutInfo.viewportEndOffset
+                if (delta > 0) listState.scrollBy(delta.toFloat())
+            }
+            // Let the gesture state catch up before releasing the guard, so the
+            // list does not read its own scroll as a user drag.
+            withFrameNanos { }
+            withFrameNanos { }
         } finally {
-            programmatic.value = false
+            scrollInFlight.value--
         }
     }
 
@@ -191,7 +213,8 @@ internal fun MessageList(
 
     // Follow the growing answer without reading the live text in composition:
     // the observation lives in this coroutine, so a token does not recompose
-    // the whole list (and with it every message).
+    // the whole list (and with it every message). The message list is read
+    // through [latestMessages], never from a stale captured snapshot.
     LaunchedEffect(live) {
         snapshotFlow { live.revision }
             .collect {
@@ -202,12 +225,17 @@ internal fun MessageList(
             }
     }
 
+    // A user drag or fling is the only thing that turns auto-follow off. Our own
+    // scrolls are ignored through the in-flight guard: setting the flag for a
+    // single call and clearing it immediately let the deferred scroll state
+    // report itself as a user gesture, which silently broke stickiness.
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }
             .collect { (scrolling, canForward) ->
-                if (scrolling && !programmatic.value) {
-                    autoFollow.value = !canForward
-                } else if (!scrolling && !canForward) {
+                if (scrollInFlight.value > 0) return@collect
+                if (scrolling) {
+                    if (canForward) autoFollow.value = false
+                } else if (!canForward) {
                     autoFollow.value = true
                 }
             }
@@ -215,7 +243,7 @@ internal fun MessageList(
 
     val palette = ObsidianTheme.palette
     val lastAssistantId = remember(messages) {
-        messages.lastOrNull { it.role == "assistant" && !it.isError }?.id
+        messages.lastOrNull { it.role == "assistant" }?.id
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -236,8 +264,10 @@ internal fun MessageList(
                     showRobot = message.id == lastAssistantId,
                     robotState = robotState,
                     loadingModel = loadingModel,
+                    robotEvents = robotEvents,
                     listState = listState,
                     onRobotLongPress = onRobotLongPress,
+                    onOpenSandbox = onOpenSandbox,
                 )
             }
         }
@@ -248,6 +278,7 @@ internal fun MessageList(
                 .padding(14.dp),
             onClick = {
                 autoFollow.value = true
+                robotEvents.emit(RobotEvent.ScrollFinished)
                 scope.launch { jumpToBottom() }
             },
         )
@@ -272,10 +303,11 @@ private fun JumpToLatestButton(
         onClick = onClick,
         modifier = modifier,
         container = palette.card,
-        borderColor = palette.hairline,
+        borderColor = palette.hairlineStrong,
         tint = palette.silver,
-        size = 42.dp,
-        iconSize = 20.dp,
+        size = 46.dp,
+        iconSize = 22.dp,
+        shape = CircleShape,
     )
 }
 
@@ -286,11 +318,13 @@ private fun MessageBubble(
     showRobot: Boolean,
     robotState: RobotState,
     loadingModel: Boolean,
+    robotEvents: RobotEventBus,
     listState: LazyListState,
     onRobotLongPress: () -> Unit,
+    onOpenSandbox: (String?) -> Unit,
 ) {
     if (message.role == "tool") {
-        ToolCallBlock(message)
+        ToolCallBlock(message, onOpenSandbox = onOpenSandbox)
         return
     }
     val isUser = message.role == "user"
@@ -298,7 +332,19 @@ private fun MessageBubble(
     // update inside this one item: the rest of the screen is not recomposed.
     val text = if (live.messageId == message.id) live.text else message.text
     val parts = remember(text, isUser) {
-        if (isUser) ThinkingParts(null, text) else splitThinking(text)
+        if (isUser) {
+            ThinkingParts(null, text)
+        } else {
+            // While a reply streams in, provider-specific call markup (DSML,
+            // <invoke>, [TOOL_CALLS], …) must not leak into the bubble; only
+            // answers that actually contain such markup pay for the cleanup.
+            val visible = if (ToolCallParser.looksLikeToolMarkup(text)) {
+                ToolCallParser.strip(text)
+            } else {
+                text
+            }
+            splitThinking(visible)
+        }
     }
     if (isUser) {
         UserBubble(message)
@@ -310,6 +356,7 @@ private fun MessageBubble(
             showRobot = showRobot,
             robotState = robotState,
             loadingModel = loadingModel,
+            robotEvents = robotEvents,
             listState = listState,
             onRobotLongPress = onRobotLongPress,
         )
@@ -378,6 +425,7 @@ private fun AssistantMessage(
     showRobot: Boolean,
     robotState: RobotState,
     loadingModel: Boolean,
+    robotEvents: RobotEventBus,
     listState: LazyListState,
     onRobotLongPress: () -> Unit,
 ) {
@@ -391,11 +439,12 @@ private fun AssistantMessage(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
     ) {
-        if (!message.isError && showRobot) {
+        if (showRobot) {
             LiveMessageRobot(
-                robotState = robotState,
+                robotState = if (message.isError) RobotState.Error else robotState,
                 loadingModel = loadingModel,
                 live = live,
+                robotEvents = robotEvents,
                 listState = listState,
                 onLongPress = onRobotLongPress,
             )
@@ -530,6 +579,7 @@ private fun LiveMessageRobot(
     robotState: RobotState,
     loadingModel: Boolean,
     live: StreamingAnswer,
+    robotEvents: RobotEventBus,
     listState: LazyListState,
     onLongPress: () -> Unit,
 ) {
@@ -537,12 +587,41 @@ private fun LiveMessageRobot(
     val reduced = LocalReducedMotion.current
 
     // Freeze the ticker while the list is being dragged or flung: robot frames
-    // must never compete with a scroll frame for the UI thread.
+    // must never compete with a scroll frame for the UI thread. At the start
+    // of a scroll gesture we lock one static gaze direction (-1 up, +1 down),
+    // and when the scroll stops we emit a ScrollFinished reaction.
     var active by remember { mutableStateOf(true) }
+    var scrollDirection by remember { mutableIntStateOf(0) }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }
-            .distinctUntilChanged()
-            .collect { active = !it }
+        var lastIndex = listState.firstVisibleItemIndex
+        var lastOffset = listState.firstVisibleItemScrollOffset
+        var wasScrolling = false
+        snapshotFlow {
+            Triple(
+                listState.isScrollInProgress,
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+            )
+        }.collect { (scrolling, index, offset) ->
+            active = !scrolling
+            if (scrolling) {
+                if (scrollDirection == 0) {
+                    val delta = (index - lastIndex) * 10_000 + (offset - lastOffset)
+                    if (delta != 0) {
+                        scrollDirection = if (delta < 0) -1 else 1
+                    }
+                }
+                wasScrolling = true
+            } else {
+                lastIndex = index
+                lastOffset = offset
+                if (wasScrolling) {
+                    wasScrolling = false
+                    scrollDirection = 0
+                    robotEvents.emit(RobotEvent.ScrollFinished)
+                }
+            }
+        }
     }
 
     var answerEmpty by remember { mutableStateOf(true) }
@@ -587,6 +666,8 @@ private fun LiveMessageRobot(
             pulse = mouthPulse,
             active = active,
             lively = true,
+            event = robotEvents.latest,
+            scrollDirection = scrollDirection,
             onLongPress = onLongPress,
         )
     }
@@ -627,11 +708,12 @@ private fun MessageMetricsButton(metrics: MessageMetrics) {
     var detailsOpen by remember { mutableStateOf(false) }
     Row(
         Modifier
+            .heightIn(min = 34.dp)
             .clip(PillShape)
-            .background(palette.nested.copy(alpha = 0.45f))
+            .background(palette.nested.copy(alpha = 0.65f))
             .border(1.dp, palette.hairline, PillShape)
             .pressable(hapticsEnabled = false, onClick = { detailsOpen = true })
-            .padding(horizontal = 9.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(4.dp).background(palette.silverDim, CircleShape))
@@ -655,15 +737,11 @@ private fun MessageMetricsDialog(metrics: MessageMetrics, onDismiss: () -> Unit)
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = palette.card,
         title = {
-            Column {
-                Eyebrow(text = "инференс", color = palette.textMuted)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Статистика ответа",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary,
-                )
-            }
+            Text(
+                "Статистика ответа",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.textPrimary,
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -677,9 +755,11 @@ private fun MessageMetricsDialog(metrics: MessageMetrics, onDismiss: () -> Unit)
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Закрыть", color = palette.silver)
-            }
+            ObsidianDialogButton(
+                text = "Закрыть",
+                onClick = onDismiss,
+                accent = true,
+            )
         },
     )
 }
@@ -832,11 +912,50 @@ private fun ToolText(text: String, maxHeight: Dp) {
     }
 }
 
+private val SANDBOX_TOOL_NAMES = setOf(
+    "run_python",
+    "list_dir",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "search_files",
+    "delete_file",
+    "move_file",
+    "notes",
+)
+
+private fun extractSandboxPath(toolName: String?, toolArgs: String?): String? {
+    if (toolName == null) return null
+    if (toolName == "notes") return "notes.md"
+    if (toolArgs.isNullOrBlank()) return if (toolName in SANDBOX_TOOL_NAMES) "." else null
+    return runCatching {
+        val obj = org.json.JSONObject(toolArgs)
+        val path = obj.optString("to").ifBlank {
+            obj.optString("save_to").ifBlank {
+                obj.optString("path").ifBlank {
+                    obj.optString("file")
+                }
+            }
+        }
+        when {
+            path.isNotBlank() -> path
+            toolName in SANDBOX_TOOL_NAMES -> "."
+            else -> null
+        }
+    }.getOrNull()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ToolCallBlock(message: ChatMessage) {
+private fun ToolCallBlock(
+    message: ChatMessage,
+    onOpenSandbox: (String?) -> Unit = {},
+) {
     val palette = ObsidianTheme.palette
     var expanded by remember(message.id) { mutableStateOf(false) }
+    val sandboxPath = remember(message.toolName, message.toolArgs) {
+        extractSandboxPath(message.toolName, message.toolArgs)
+    }
     val reduced = LocalReducedMotion.current
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -864,14 +983,14 @@ private fun ToolCallBlock(message: ChatMessage) {
                     indication = ripple(),
                     onClick = { expanded = !expanded },
                 )
-                .padding(start = 8.dp, end = 11.dp, top = 7.dp, bottom = expanded.let { if (it) 7.dp else 3.dp }),
+                .padding(start = 10.dp, end = 11.dp, top = 9.dp, bottom = expanded.let { if (it) 9.dp else 5.dp }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(24.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(palette.nested.copy(alpha = 0.6f)),
+                    .background(palette.nested.copy(alpha = 0.7f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -879,11 +998,11 @@ private fun ToolCallBlock(message: ChatMessage) {
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier
-                        .size(15.dp)
+                        .size(16.dp)
                         .graphicsLayer { rotationZ = arrowRotation },
                 )
             }
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(8.dp))
             Text(
                 if (message.isError) "Ошибка инструмента" else "Инструмент",
                 style = MaterialTheme.typography.labelMedium,
@@ -898,6 +1017,26 @@ private fun ToolCallBlock(message: ChatMessage) {
                 )
             }
             Spacer(Modifier.weight(1f))
+            if (sandboxPath != null) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .clip(PillShape)
+                        .background(palette.silver.copy(alpha = 0.12f))
+                        .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
+                        .pressable(hapticsEnabled = false, onClick = { onOpenSandbox(sandboxPath) })
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Песочница",
+                        style = MonoSmall,
+                        color = palette.silver,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 if (message.isError) "СБОЙ" else "TOOL",
                 style = MonoSmall,
@@ -982,14 +1121,14 @@ private fun ThinkingBlock(thinking: String, streaming: Boolean) {
                         userToggled = true
                     },
                 )
-                .padding(start = 8.dp, end = 11.dp, top = 7.dp, bottom = 7.dp),
+                .padding(start = 10.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(24.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(palette.nested.copy(alpha = 0.6f)),
+                    .background(palette.nested.copy(alpha = 0.7f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -997,7 +1136,7 @@ private fun ThinkingBlock(thinking: String, streaming: Boolean) {
                     contentDescription = null,
                     tint = if (streaming) palette.silver else palette.textSecondary,
                     modifier = Modifier
-                        .size(15.dp)
+                        .size(16.dp)
                         .graphicsLayer { rotationZ = arrowRotation },
                 )
             }
@@ -1143,9 +1282,11 @@ private fun AudioAttachment(attachment: Attachment) {
                 }
             },
             enabled = player != null,
+            container = palette.nested,
+            borderColor = palette.hairline,
             tint = palette.silver,
-            size = 38.dp,
-            iconSize = 19.dp,
+            size = 44.dp,
+            iconSize = 20.dp,
             shape = CircleShape,
         )
         Spacer(Modifier.width(6.dp))

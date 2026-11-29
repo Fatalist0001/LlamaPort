@@ -548,4 +548,108 @@ object AppIcons {
             }
         }.build()
     }
+
+    /** Terminal prompt box `>_` used for the chat sandbox and Python workspace. */
+    val Sandbox: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Sandbox",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+                // outer frame
+                moveTo(3f, 4f)
+                lineTo(21f, 4f)
+                curveTo(21.55f, 4f, 22f, 4.45f, 22f, 5f)
+                lineTo(22f, 19f)
+                curveTo(22f, 19.55f, 21.55f, 20f, 21f, 20f)
+                lineTo(3f, 20f)
+                curveTo(2.45f, 20f, 2f, 19.55f, 2f, 19f)
+                lineTo(2f, 5f)
+                curveTo(2f, 4.45f, 2.45f, 4f, 3f, 4f)
+                close()
+                // inner screen cutout
+                moveTo(4f, 6f)
+                lineTo(20f, 6f)
+                lineTo(20f, 18f)
+                lineTo(4f, 18f)
+                close()
+                // ">" chevron prompt
+                moveTo(6.8f, 8.8f)
+                lineTo(10.8f, 12f)
+                lineTo(6.8f, 15.2f)
+                lineTo(5.7f, 13.9f)
+                lineTo(8.2f, 12f)
+                lineTo(5.7f, 10.1f)
+                close()
+                // "_" underscore cursor
+                moveTo(12.2f, 14f)
+                lineTo(17.5f, 14f)
+                lineTo(17.5f, 15.6f)
+                lineTo(12.2f, 15.6f)
+                close()
+            }
+        }.build()
+    }
+
+    val Folder: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Folder",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+                moveTo(3f, 5f)
+                lineTo(9.6f, 5f)
+                lineTo(11.6f, 7f)
+                lineTo(21f, 7f)
+                curveTo(21.55f, 7f, 22f, 7.45f, 22f, 8f)
+                lineTo(22f, 18.5f)
+                curveTo(22f, 19.33f, 21.33f, 20f, 20.5f, 20f)
+                lineTo(3.5f, 20f)
+                curveTo(2.67f, 20f, 2f, 19.33f, 2f, 18.5f)
+                lineTo(2f, 6f)
+                curveTo(2f, 5.45f, 2.45f, 5f, 3f, 5f)
+                close()
+                moveTo(4f, 9f)
+                lineTo(20f, 9f)
+                lineTo(20f, 18f)
+                lineTo(4f, 18f)
+                close()
+            }
+        }.build()
+    }
+
+    val Code: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Code",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                // left bracket <
+                moveTo(8.6f, 16.6f)
+                lineTo(4f, 12f)
+                lineTo(8.6f, 7.4f)
+                lineTo(10f, 8.8f)
+                lineTo(6.8f, 12f)
+                lineTo(10f, 15.2f)
+                close()
+                // right bracket >
+                moveTo(15.4f, 16.6f)
+                lineTo(14f, 15.2f)
+                lineTo(17.2f, 12f)
+                lineTo(14f, 8.8f)
+                lineTo(15.4f, 7.4f)
+                lineTo(20f, 12f)
+                close()
+            }
+        }.build()
+    }
 }

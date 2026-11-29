@@ -16,7 +16,9 @@ Android-порт [llama.cpp](https://github.com/ggml-org/llama.cpp) с граф�
   - `Thinking.kt` — разбор блоков размышлений.
   - `LlamaBridge.kt` — JNI-мост.
   - `src/main/cpp/llama_jni.cpp` — нативная обёртка над C API llama.cpp и `libmtmd`.
-- `scripts/build-native.sh` — кросс-сборка `libllama.so`, `libllama-common.so`, `libggml*.so`, `libmtmd.so`, `libquickjs-jni.so` и `libllamaport.so` под `arm64-v8a`.
+  - `src/main/cpp/python_jni.cpp` — JNI-мост к CPython 3.12 с песочницей `PySys_AddAuditHook`.
+- `scripts/build-native.sh` — кросс-сборка `libllama.so`, `libllama-common.so`, `libggml*.so`, `libmtmd.so`, `libpython-jni.so` и `libllamaport.so` под `arm64-v8a`.
+- `scripts/fetch-python.sh` — загрузка артефактов CPython 3.12 (`arm64-v8a` + `stdlib`) из Maven Central.
 - `scripts/build-apk.sh` — сборка debug APK.
 - `scripts/build-release.sh` — сборка подписанного release APK (R8 + shrinkResources).
 - `scripts/gradle.sh` — локальный Gradle 8.9 + JDK 21.
@@ -41,7 +43,7 @@ Android-порт [llama.cpp](https://github.com/ggml-org/llama.cpp) с граф�
    curl -L https://github.com/ggml-org/llama.cpp/archive/refs/tags/b12129.tar.gz \
      | tar -xz -C llama.cpp --strip-components=1
    ```
-5. **QuickJS** уже лежит в репозитории: `third_party/quickjs` (MIT).
+5. **CPython 3.12** скачивается автоматически скриптом `scripts/fetch-python.sh` (вызывается из `scripts/build-native.sh`).
 6. **Ключ подписи** — `keystore/llamaport-release.jks` и `keystore.properties`
    (не коммитятся, образец полей — ниже).
 

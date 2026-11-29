@@ -58,6 +58,10 @@ cmake --build "$LLAMA_BUILD" --target llama mtmd llama-common -j "$JOBS"
 echo "==> Collecting shared libraries"
 find "$LLAMA_BUILD" -name '*.so' -exec cp -v {} "$LIBS_OUT/" \;
 
+echo "==> Ensuring CPython 3.12 artifacts"
+"$ROOT/scripts/fetch-python.sh"
+cp -v "$ROOT/third_party/python/jniLibs/$ABI"/*.so "$LIBS_OUT/"
+
 echo "==> Building JNI wrapper"
 cmake -S "$ROOT/app/src/main/cpp" -B "$BUILD/jni" "${COMMON[@]}" \
     -DLLAMA_INCLUDE_DIR="$LLAMA_SRC/include" \
@@ -67,11 +71,12 @@ cmake -S "$ROOT/app/src/main/cpp" -B "$BUILD/jni" "${COMMON[@]}" \
     -DMTMD_LIB="$LIBS_OUT/libmtmd.so" \
     -DCOMMON_INCLUDE_DIR="$LLAMA_SRC/common" \
     -DCOMMON_LIB="$LIBS_OUT/libllama-common.so" \
-    -DQUICKJS_DIR="$ROOT/third_party/quickjs"
+    -DPYTHON_INCLUDE_DIR="$ROOT/third_party/python/include/python3.12" \
+    -DPYTHON_LIB="$LIBS_OUT/libpython3.12.so"
 cmake --build "$BUILD/jni" -j "$JOBS"
 
 cp -v "$BUILD/jni/libllamaport.so" "$LIBS_OUT/"
-cp -v "$BUILD/jni/libquickjs-jni.so" "$LIBS_OUT/"
+cp -v "$BUILD/jni/libpython-jni.so" "$LIBS_OUT/"
 
 STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 if [ -x "$STRIP" ]; then

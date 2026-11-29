@@ -17,9 +17,9 @@
 -keep class com.llamaport.app.LlmService { *; }
 -keep class com.llamaport.app.LlmService$* { *; }
 
-# QuickJS bridge and its native callback target.
--keep class com.llamaport.app.QuickJsBridge { *; }
--keep class com.llamaport.app.QuickJsHost { *; }
+# Python bridge and its native callback target.
+-keep class com.llamaport.app.PythonBridge { *; }
+-keep class com.llamaport.app.PythonHost { *; }
 -keepclasseswithmembernames class * {
     native <methods>;
 }

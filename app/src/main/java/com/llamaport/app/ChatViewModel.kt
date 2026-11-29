@@ -96,13 +96,7 @@ data class Settings(
     val nUbatch: Int = 512,
     val toolsEnabled: Boolean = false,
     val httpToolEnabled: Boolean = false,
-    val enabledTools: Set<String> = setOf(
-        "get_time",
-        "calculator",
-        "read_file",
-        "write_file",
-        "list_dir",
-    ),
+    val enabledTools: Set<String> = ToolRegistry.DEFAULT_ENABLED_TOOLS,
 )
 
 enum class GenerationPhase { PROMPT, GENERATION }
@@ -175,6 +169,8 @@ data class UiState(
     val activeCloud: CloudModelRef? = null,
     /** Transient results of the provider editor (model list, API check). */
     val cloudEditor: CloudEditorUi = CloudEditorUi(),
+    /** Summary of the active chat's isolated file sandbox. */
+    val sandboxSummary: SandboxSummary = SandboxSummary(),
 )
 
 /**
@@ -253,7 +249,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         const val THINK_OPEN = "\u003cthink\u003e"
         const val THINK_CLOSE = "\u003c/think\u003e"
         /** Bump together with the native base-cache format. */
-        const val BASE_CACHE_FORMAT = "llamaport-base-v1"
+        const val BASE_CACHE_FORMAT = "llamaport-base-v2"
         const val LLAMA_BUILD = "b12129"
         const val BASE_CACHE_KEEP_FILES = 3
         /** Identical back-to-back tool outcomes allowed before the loop counts as stuck. */
@@ -412,11 +408,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             // Rebuild derived fields from the messages so old files also lose any
             // thinking tags that were stored in previews before the splitter existed.
-            // Empty chats are not part of the history and are dropped on load.
+            // Empty chats without sandbox files are not part of the history and are dropped on load.
             val sessions = stored.sessions.mapNotNull { summary ->
                 val messages = stored.messages[summary.id].orEmpty()
                 val count = messages.count { it.role == "user" || it.role == "assistant" }
-                if (count == 0) {
+                val hasSandboxFiles = withContext(Dispatchers.IO) {
+                    toolRegistry.sandboxManager.forSession(summary.id).computeSummary().fileCount > 0
+                }
+                if (count == 0 && !hasSandboxFiles) {
                     sessionMessages.remove(summary.id)
                     null
                 } else {
@@ -431,6 +430,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             val active = sessions.firstOrNull { it.id == stored.activeId } ?: sessions.maxByOrNull { it.updatedAt } ?: sessions.first()
             sessionMessages.putIfAbsent(active.id, emptyList())
+            val initialSandboxSummary = withContext(Dispatchers.IO) {
+                toolRegistry.sandboxManager.migrateLegacyIfNeeded(active.id)
+                toolRegistry.sandboxManager.cleanupOrphans(sessions.map { it.id }.toSet())
+                toolRegistry.sandboxManager.forSession(active.id).computeSummary(revision = 1)
+            }
             _state.update {
                 it.copy(
                     sessions = sessions,
@@ -438,6 +442,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     activeSessionTitle = active.title,
                     messages = sessionMessages[active.id].orEmpty(),
                     sessionsLoaded = true,
+                    sandboxSummary = initialSandboxSummary,
                 )
             }
         }
@@ -561,13 +566,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 scrollRequest = it.scrollRequest + 1,
             )
         }
+        refreshSandboxSummary()
         scheduleSave()
     }
 
     fun newChat() {
         if (_state.value.generating) return
         val state = _state.value
-        if (state.messages.isEmpty()) {
+        if (state.messages.isEmpty() && state.sandboxSummary.fileCount == 0) {
             _state.update {
                 it.copy(
                     input = "",
@@ -590,6 +596,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 error = null,
                 pendingAttachments = emptyList(),
                 scrollRequest = it.scrollRequest + 1,
+                sandboxSummary = SandboxSummary(0, 0L, it.sandboxSummary.revision + 1),
             )
         }
         scheduleSave()
@@ -620,6 +627,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.generating) return
         val state = _state.value
         val target = state.sessions.firstOrNull { it.id == id } ?: return
+        // Permanently delete any previous pending-undo sandbox before replacing it.
+        lastDeleted?.summary?.id?.let { previousDeletedId ->
+            if (previousDeletedId != id) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    toolRegistry.sandboxManager.deleteSessionSandbox(previousDeletedId)
+                }
+            }
+        }
         lastDeleted = DeletedSession(
             summary = target,
             messages = sessionMessages[id].orEmpty(),
@@ -637,6 +652,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     activeSessionTitle = summary.title,
                     messages = emptyList(),
                     scrollRequest = it.scrollRequest + 1,
+                    sandboxSummary = SandboxSummary(0, 0L, it.sandboxSummary.revision + 1),
                 )
             }
         } else if (id == state.activeSessionId) {
@@ -651,6 +667,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     scrollRequest = it.scrollRequest + 1,
                 )
             }
+            refreshSandboxSummary()
         } else {
             _state.update { it.copy(sessions = remaining) }
         }
@@ -676,11 +693,114 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 scrollRequest = if (deleted.wasActive) state.scrollRequest + 1 else state.scrollRequest,
             )
         }
+        refreshSandboxSummary()
         scheduleSave()
     }
 
     fun clearUndo() {
+        val expiredId = lastDeleted?.summary?.id
         lastDeleted = null
+        if (expiredId != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                toolRegistry.sandboxManager.deleteSessionSandbox(expiredId)
+            }
+        }
+    }
+
+    // --------------------------------------------------------- chat sandbox UI
+
+    fun activeSandbox(): FileSandbox =
+        toolRegistry.sandboxManager.forSession(_state.value.activeSessionId)
+
+    fun refreshSandboxSummary() {
+        val sessionId = _state.value.activeSessionId
+        viewModelScope.launch {
+            val nextRev = _state.value.sandboxSummary.revision + 1
+            val summary = withContext(Dispatchers.IO) {
+                toolRegistry.sandboxManager.forSession(sessionId).computeSummary(revision = nextRev)
+            }
+            if (_state.value.activeSessionId == sessionId) {
+                _state.update { it.copy(sandboxSummary = summary) }
+            }
+        }
+    }
+
+    suspend fun runSandboxPython(code: String, fileRel: String = ""): PythonOutcome {
+        val sessionId = _state.value.activeSessionId
+        val sandbox = toolRegistry.sandboxManager.forSession(sessionId)
+        val settings = _state.value.settings
+        val outcome = PythonRuntime.run(
+            appContext = appContext,
+            sandbox = sandbox,
+            code = code,
+            fileRel = fileRel,
+            toolContext = ToolRunContext(settings, toolRegistry, sandbox, sessionId),
+        )
+        refreshSandboxSummary()
+        return outcome
+    }
+
+    fun stopSandboxPython() {
+        PythonRuntime.cancelCurrent()
+    }
+
+    fun importSandboxFiles(uris: List<Uri>, targetDirRel: String, onDone: (Int) -> Unit = {}) {
+        if (uris.isEmpty()) return
+        val sessionId = _state.value.activeSessionId
+        viewModelScope.launch {
+            var imported = 0
+            withContext(Dispatchers.IO) {
+                val sandbox = toolRegistry.sandboxManager.forSession(sessionId)
+                val targetDir = sandbox.resolve(targetDirRel.ifBlank { "." }, allowRoot = true)
+                targetDir.mkdirs()
+                for (uri in uris) {
+                    runCatching {
+                        val queriedName = appContext.contentResolver
+                            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                        val rawName = queriedName?.takeIf { it.isNotBlank() }
+                            ?: "file_${System.currentTimeMillis()}"
+                        val cleanName = File(rawName).name.replace(Regex("[/\\\\]"), "_")
+                        val destRel = if (targetDirRel.isBlank() || targetDirRel == ".") {
+                            cleanName
+                        } else {
+                            "${targetDirRel.trimEnd('/')}/$cleanName"
+                        }
+                        val destFile = sandbox.resolveForWrite(destRel)
+                        appContext.contentResolver.openInputStream(uri)?.use { input ->
+                            destFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        imported++
+                    }.onFailure {
+                        Log.w(TAG, "importSandboxFiles failed for $uri", it)
+                    }
+                }
+            }
+            refreshSandboxSummary()
+            onDone(imported)
+        }
+    }
+
+    fun exportSandboxFile(relativePath: String, targetUri: Uri, onDone: (Boolean) -> Unit = {}) {
+        val sessionId = _state.value.activeSessionId
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val sandbox = toolRegistry.sandboxManager.forSession(sessionId)
+                    val src = sandbox.resolve(relativePath)
+                    require(src.exists() && src.isFile)
+                    appContext.contentResolver.openOutputStream(targetUri)?.use { output ->
+                        src.inputStream().use { input ->
+                            input.copyTo(output)
+                        }
+                    } ?: error("Не удалось открыть поток записи")
+                    true
+                }.getOrDefault(false)
+            }
+            onDone(ok)
+        }
     }
 
     private fun scheduleSave() {
@@ -1771,6 +1891,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() {
         cancelRequested = true
+        PythonRuntime.cancelCurrent()
         if (_state.value.activeCloud != null) {
             // Break the socket instead of waiting for the read timeout; the
             // client turns that into CloudCancelled and keeps partial text.
@@ -1827,6 +1948,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val settings = _state.value.settings
             val toolsAvailable = settings.toolsEnabled && toolRegistry.enabledTools(settings).isNotEmpty()
             val toolsPrompt = if (toolsAvailable) toolRegistry.prompt(settings) else ""
+            val toolsSchema = if (toolsAvailable) toolRegistry.toolsSchema(settings) else null
             var rounds = 0
             // No step budget: the model may chain tool calls for as long as
             // the task needs. The only circuit breaker is a stuck loop — the
@@ -1845,7 +1967,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 updateMessages { it + assistant }
                 live.begin(assistant.id)
 
-                val result = generateOnce(settings, history, assistant, toolsPrompt)
+                val result = generateOnce(settings, history, assistant, toolsPrompt, toolsSchema)
                 if (result.cancelled) break
                 if (result.error != null) break
 
@@ -1877,23 +1999,34 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
 
                     is ParsedToolCall.Success -> {
-                        val call = parsed.call
-                        val signature = "call:${call.name}:${call.arguments}"
+                        // A reply may carry several calls (DSML invokes, Anthropic
+                        // blocks, JSON arrays). Execute all of them in order so no
+                        // call is silently dropped.
+                        val calls = ToolCallParser.parseAll(result.text).ifEmpty { listOf(parsed.call) }
+                        val first = calls.first()
+                        val signature = "call:${first.name}:${first.arguments}"
                         if (signature == repeatSignature) {
                             repeatCount++
                         } else {
                             repeatSignature = signature
                             repeatCount = 1
                         }
-                        Log.i(TAG, "tool call (round $rounds): ${call.name} ${call.arguments}")
-                        val visible = ToolCallParser.strip(result.text)
-                        val toolMessage = ChatMessage(
-                            role = "tool",
-                            text = "Выполняется ${call.name}…",
-                            toolName = call.name,
-                            toolArgs = call.arguments,
-                            toolResult = "",
+                        Log.i(
+                            TAG,
+                            "tool call (round $rounds): " + calls.joinToString {
+                                "${it.name} ${it.arguments.take(300)}"
+                            },
                         )
+                        val visible = ToolCallParser.strip(result.text)
+                        val toolMessages = calls.map { call ->
+                            ChatMessage(
+                                role = "tool",
+                                text = "Выполняется ${call.name}…",
+                                toolName = call.name,
+                                toolArgs = call.arguments,
+                                toolResult = "",
+                            )
+                        }
                         val cleaned = _state.value.messages.mapNotNull { message ->
                             when {
                                 message.id != assistant.id -> message
@@ -1901,24 +2034,29 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                                 else -> null
                             }
                         }
-                        updateMessages { cleaned + toolMessage }
-                        _state.update { it.copy(status = "Шаг $rounds · инструмент ${call.name}…") }
-                        val execution = toolRegistry.execute(call, settings)
-                        updateMessages { messages ->
-                            messages.map { message ->
-                                if (message.id == toolMessage.id) {
-                                    message.copy(
-                                        text = execution.text,
-                                        toolResult = execution.text,
-                                        isError = execution.isError,
-                                    )
-                                } else {
-                                    message
+                        updateMessages { cleaned + toolMessages }
+                        val activeId = _state.value.activeSessionId
+                        for ((index, call) in calls.withIndex()) {
+                            _state.update { it.copy(status = "Шаг $rounds · инструмент ${call.name}…") }
+                            val execution = toolRegistry.execute(call, settings, sessionId = activeId)
+                            val toolId = toolMessages[index].id
+                            updateMessages { messages ->
+                                messages.map { message ->
+                                    if (message.id == toolId) {
+                                        message.copy(
+                                            text = execution.text,
+                                            toolResult = execution.text,
+                                            isError = execution.isError,
+                                        )
+                                    } else {
+                                        message
+                                    }
                                 }
                             }
+                            scheduleSave()
                         }
+                        refreshSandboxSummary()
                         _state.update { it.copy(status = null) }
-                        scheduleSave()
                     }
                 }
 
@@ -1958,10 +2096,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         history: List<ChatMessage>,
         assistant: ChatMessage,
         extraSystem: String,
+        toolsSchema: JSONArray? = null,
     ): GenerationResult {
         val cloud = _state.value.activeCloud
         return if (cloud != null) {
-            generateOnceCloud(settings, history, assistant, extraSystem, cloud)
+            generateOnceCloud(settings, history, assistant, extraSystem, cloud, toolsSchema)
         } else {
             generateOnceLocal(settings, history, assistant, extraSystem)
         }
@@ -1973,6 +2112,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         assistant: ChatMessage,
         extraSystem: String,
         ref: CloudModelRef,
+        toolsSchema: JSONArray? = null,
     ): GenerationResult {
         val provider = _state.value.providers.firstOrNull { it.id == ref.providerId }
         if (provider == null) {
@@ -2029,6 +2169,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             topK = settings.topK,
             maxTokens = maxNew,
             compat = provider.compat,
+            tools = toolsSchema,
+            toolChoice = if (toolsSchema != null && toolsSchema.length() > 0) "auto" else null,
         )
         Log.i(
             TAG,
@@ -2057,7 +2199,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             completionTokens = result.completionTokens
             applyCloudCompat(provider, result)
             finish(null)
-            GenerationResult(buffer.toString(), completionTokens, false, null)
+            // result.text also carries native tool calls rendered as markers;
+            // buffer only has the streamed content.
+            val full = result.text.ifBlank { buffer.toString() }
+            GenerationResult(full, completionTokens, false, null)
         } catch (cancelled: CloudCancelled) {
             cancelRequested = true
             finish(null)

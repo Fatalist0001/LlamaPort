@@ -52,7 +52,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +77,7 @@ import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.ui.components.Eyebrow
 import com.llamaport.app.ui.components.Hairline
 import com.llamaport.app.ui.components.ObsidianButton
+import com.llamaport.app.ui.components.ObsidianDialogButton
 import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.SilverPulseOverlay
 import com.llamaport.app.ui.components.StateDot
@@ -86,9 +86,11 @@ import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.Reveal
 import com.llamaport.app.ui.motion.pressable
 import com.llamaport.app.ui.robot.AsciiRobot
+import com.llamaport.app.ui.robot.RobotEventBus
 import com.llamaport.app.ui.robot.RobotStage
 import com.llamaport.app.ui.robot.RobotState
 import com.llamaport.app.ui.robot.rememberLoadFill
+import com.llamaport.app.ui.sandbox.formatSandboxCount
 import com.llamaport.app.ui.theme.EyebrowStyle
 import com.llamaport.app.ui.theme.MonoSmall
 import com.llamaport.app.ui.theme.ObsidianTheme
@@ -199,18 +201,21 @@ internal fun ModelChip(
 }
 
 /**
- * Custom top bar: menu, model module, generation settings and new chat. It
- * owns the status bar inset and the hairline separating chrome from content.
+ * Custom top bar: menu, model module, chat sandbox, generation settings and new
+ * chat. It owns the status bar inset and the hairline separating chrome from
+ * content.
  */
 @Composable
 internal fun ObsidianTopBar(
     state: UiState,
     onMenu: () -> Unit,
     onModelClick: () -> Unit,
+    onSandbox: () -> Unit,
     onGenerationSettings: () -> Unit,
     onNewChat: () -> Unit,
 ) {
     val palette = ObsidianTheme.palette
+    val hasFiles = state.sandboxSummary.fileCount > 0
     Column(
         Modifier
             .fillMaxWidth()
@@ -239,14 +244,38 @@ internal fun ObsidianTopBar(
                 tint = palette.textPrimary,
                 size = 42.dp,
                 iconSize = 19.dp,
+                shape = CircleShape,
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             ModelChip(
                 state = state,
                 onClick = onModelClick,
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
+            Box {
+                ObsidianIconButton(
+                    icon = AppIcons.Sandbox,
+                    contentDescription = "Песочница чата",
+                    onClick = onSandbox,
+                    container = palette.card,
+                    borderColor = if (hasFiles) palette.silver.copy(alpha = 0.32f) else palette.hairline,
+                    tint = if (hasFiles) palette.silver else palette.textPrimary,
+                    size = 42.dp,
+                    iconSize = 19.dp,
+                    shape = CircleShape,
+                )
+                if (hasFiles) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 7.dp, end = 7.dp),
+                    ) {
+                        StateDot(color = palette.silver, size = 5.dp)
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
             ObsidianIconButton(
                 icon = AppIcons.Tune,
                 contentDescription = "Параметры генерации",
@@ -256,8 +285,9 @@ internal fun ObsidianTopBar(
                 tint = palette.textPrimary,
                 size = 42.dp,
                 iconSize = 20.dp,
+                shape = CircleShape,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             ObsidianIconButton(
                 icon = Icons.Filled.Add,
                 contentDescription = "Новый чат",
@@ -268,6 +298,7 @@ internal fun ObsidianTopBar(
                 tint = if (state.generating) palette.textMuted else palette.textPrimary,
                 size = 42.dp,
                 iconSize = 20.dp,
+                shape = CircleShape,
             )
         }
         Box(
@@ -302,6 +333,7 @@ internal fun AppDrawer(
     onNewChat: () -> Unit,
     onDeleteSession: (String) -> Unit,
     onRenameSession: (String, String) -> Unit,
+    onOpenSandbox: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val palette = ObsidianTheme.palette
@@ -376,6 +408,7 @@ internal fun AppDrawer(
                                     // animates offscreen, and freeze it during a list
                                     // scroll so no tick lands in a scroll frame.
                                     active = drawerActive && !scrolling,
+                                    lively = true,
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
@@ -409,8 +442,9 @@ internal fun AppDrawer(
                                 container = palette.card,
                                 borderColor = palette.hairline,
                                 tint = palette.silver,
-                                size = 38.dp,
-                                iconSize = 18.dp,
+                                size = 44.dp,
+                                iconSize = 20.dp,
+                                shape = CircleShape,
                             )
                         }
                         Hairline(color = palette.hairline)
@@ -496,26 +530,92 @@ internal fun AppDrawer(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                                .clip(MaterialTheme.shapes.small)
+                                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
+                                .heightIn(min = 54.dp)
+                                .clip(PillShape)
                                 .background(palette.card)
-                                .border(1.dp, palette.hairline, MaterialTheme.shapes.small)
-                                .pressable(onClick = onOpenSettings)
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                .border(
+                                    1.dp,
+                                    if (state.sandboxSummary.fileCount > 0) {
+                                        palette.silver.copy(alpha = 0.28f)
+                                    } else {
+                                        palette.hairline
+                                    },
+                                    PillShape,
+                                )
+                                .pressable(onClick = onOpenSandbox)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 Modifier
-                                    .size(28.dp)
-                                    .clip(MaterialTheme.shapes.extraSmall)
-                                    .background(palette.nested),
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.nested)
+                                    .border(1.dp, palette.hairline, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    AppIcons.Sandbox,
+                                    contentDescription = null,
+                                    tint = if (state.sandboxSummary.fileCount > 0) {
+                                        palette.silver
+                                    } else {
+                                        palette.textSecondary
+                                    },
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Песочница чата",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    formatSandboxCount(state.sandboxSummary) + " · Python 3.12",
+                                    style = MonoSmall,
+                                    color = palette.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                AppIcons.Chevron,
+                                contentDescription = null,
+                                tint = palette.textMuted,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .size(18.dp)
+                                    .graphicsLayer { rotationZ = -90f },
+                            )
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
+                                .heightIn(min = 52.dp)
+                                .clip(PillShape)
+                                .background(palette.card)
+                                .border(1.dp, palette.hairline, PillShape)
+                                .pressable(onClick = onOpenSettings)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.nested)
+                                    .border(1.dp, palette.hairline, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     Icons.Outlined.Settings,
                                     contentDescription = null,
                                     tint = palette.textSecondary,
-                                    modifier = Modifier.size(16.dp),
+                                    modifier = Modifier.size(17.dp),
                                 )
                             }
                             Spacer(Modifier.width(10.dp))
@@ -530,6 +630,7 @@ internal fun AppDrawer(
                                 contentDescription = null,
                                 tint = palette.textMuted,
                                 modifier = Modifier
+                                    .padding(end = 4.dp)
                                     .size(18.dp)
                                     .graphicsLayer { rotationZ = -90f },
                             )
@@ -566,11 +667,7 @@ internal fun AppDrawer(
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = palette.card,
             title = {
-                Column {
-                    Eyebrow(text = "история", color = palette.textMuted)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Переименовать чат", style = MaterialTheme.typography.titleLarge)
-                }
+                Text("Переименовать чат", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 OutlinedTextField(
@@ -582,20 +679,21 @@ internal fun AppDrawer(
                 )
             },
             confirmButton = {
-                TextButton(
+                ObsidianDialogButton(
+                    text = "Сохранить",
                     onClick = {
                         onRenameSession(session.id, renameText)
                         renaming = null
                     },
                     enabled = renameText.isNotBlank(),
-                ) {
-                    Text("Сохранить", color = palette.silver)
-                }
+                    accent = true,
+                )
             },
             dismissButton = {
-                TextButton(onClick = { renaming = null }) {
-                    Text("Отмена", color = palette.textSecondary)
-                }
+                ObsidianDialogButton(
+                    text = "Отмена",
+                    onClick = { renaming = null },
+                )
             },
         )
     }
@@ -688,6 +786,7 @@ private val QUICK_ACTIONS = listOf(
 internal fun HomeEmptyState(
     state: UiState,
     shakeTick: Int,
+    robotEvents: RobotEventBus,
     onChooseModel: () -> Unit,
     onSuggestion: (String) -> Unit,
     onOpenRobotDemo: () -> Unit,
@@ -721,13 +820,6 @@ internal fun HomeEmptyState(
     }
 
     val loadingProgress = rememberLoadFill(state.loadingModel)
-
-    val statusColor = when {
-        state.serviceDead -> palette.error
-        state.loadingModel || state.generating -> palette.silver
-        state.modelLoaded -> palette.success
-        else -> palette.textMuted
-    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewportHeight = maxHeight
@@ -771,6 +863,7 @@ internal fun HomeEmptyState(
                                 progress = loadingProgress,
                                 active = true,
                                 lively = true,
+                                event = robotEvents.latest,
                                 onLongPress = onOpenRobotDemo,
                             )
                         }
@@ -799,70 +892,20 @@ internal fun HomeEmptyState(
                         ),
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Reveal(index = 2) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StateDot(
-                            color = statusColor,
-                            size = 5.dp,
-                            pulse = state.loadingModel,
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Eyebrow(
-                            text = when {
-                                state.loadingModel -> "загрузка модели"
-                                state.serviceDead -> "инференс остановлен"
-                                state.activeCloud != null -> "облачная модель · готов"
-                                state.modelLoaded -> "локальный интеллект · готов"
-                                else -> "локальный интеллект · llama.cpp"
-                            },
-                            color = palette.textMuted,
-                            tick = false,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Reveal(index = 3) {
-                    Text(
-                        text = when {
-                            state.loadingModel -> "Загружаю модель…"
-                            state.serviceDead -> "Процесс инференса остановлен"
-                            state.activeCloud != null ->
-                                "Облачная модель готова. Сообщения уходят провайдеру " +
-                                    "через интернет."
-                            !state.modelLoaded ->
-                                "Модель работает прямо на телефоне, без интернета. " +
-                                    "Выберите GGUF-файл, чтобы начать."
-                            else -> "Модель готова. С чего начнём?"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 340.dp),
-                    )
-                }
 
                 if (!state.modelLoaded) {
                     Spacer(Modifier.height(if (compact) 16.dp else 24.dp))
-                    Reveal(index = 4) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            ObsidianButton(
-                                text = "Выбрать модель",
-                                onClick = onChooseModel,
-                                leadingIcon = AppIcons.Document,
-                                modifier = Modifier.widthIn(max = 300.dp),
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = "GGUF · ЛОКАЛЬНО · БЕЗ СЕТИ",
-                                style = EyebrowStyle,
-                                color = palette.textMuted,
-                            )
-                        }
+                    Reveal(index = 2) {
+                        ObsidianButton(
+                            text = "Выбрать модель",
+                            onClick = onChooseModel,
+                            leadingIcon = AppIcons.Document,
+                            modifier = Modifier.widthIn(max = 300.dp),
+                        )
                     }
                 } else {
                     Spacer(Modifier.height(if (compact) 14.dp else 22.dp))
-                    Reveal(index = 4) {
+                    Reveal(index = 2) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             QUICK_ACTIONS.chunked(2).forEach { rowActions ->
                                 Row(
@@ -907,12 +950,13 @@ private fun QuickActionCard(
         animationSpec = tween(MotionTokens.Durations.MICRO),
         label = "quickCardBackground",
     )
+    val cardShape = RoundedCornerShape(22.dp)
     Column(
         modifier = modifier
             .height(if (compact) 82.dp else 88.dp)
-            .clip(MaterialTheme.shapes.medium)
+            .clip(cardShape)
             .background(background)
-            .border(1.dp, border, MaterialTheme.shapes.medium)
+            .border(1.dp, border, cardShape)
             .clickable(
                 interactionSource = interaction,
                 indication = ripple(),

@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,7 +39,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +82,7 @@ import com.llamaport.app.ui.components.Hairline
 import com.llamaport.app.ui.components.ObsidianButton
 import com.llamaport.app.ui.components.ObsidianButtonStyle
 import com.llamaport.app.ui.components.ObsidianChip
+import com.llamaport.app.ui.components.ObsidianDialogButton
 import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianSwitch
 import com.llamaport.app.ui.components.ObsidianTag
@@ -95,6 +97,7 @@ import com.llamaport.app.ui.theme.CardShape
 import com.llamaport.app.ui.theme.EyebrowStyle
 import com.llamaport.app.ui.theme.MonoSmall
 import com.llamaport.app.ui.theme.ObsidianTheme
+import com.llamaport.app.ui.theme.PanelShape
 import com.llamaport.app.ui.theme.PillShape
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -121,29 +124,36 @@ internal fun CloudModelsBlock(
     var expanded by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Eyebrow(text = "облачные модели", color = palette.textMuted)
-            Spacer(Modifier.weight(1f))
-            if (state.activeCloud != null) {
-                StateDot(color = palette.silver, size = 4.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("АКТИВНА", style = MonoSmall, color = palette.silver)
-            }
-        }
-        Spacer(Modifier.height(7.dp))
         Row(
             Modifier
                 .fillMaxWidth()
-                .pressable(onClick = { expanded = !expanded }),
+                .heightIn(min = 52.dp)
+                .clip(PillShape)
+                .background(palette.card)
+                .border(
+                    1.dp,
+                    if (expanded || state.activeCloud != null) {
+                        palette.silver.copy(alpha = 0.28f)
+                    } else {
+                        palette.hairline
+                    },
+                    PillShape,
+                )
+                .pressable(onClick = { expanded = !expanded })
+                .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 "API-провайдеры",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleMedium,
                 color = palette.textPrimary,
             )
             Spacer(Modifier.weight(1f))
-            if (state.providers.isNotEmpty()) {
+            if (state.activeCloud != null) {
+                StateDot(color = palette.silver, size = 5.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("АКТИВНА", style = MonoSmall, color = palette.silver)
+            } else if (state.providers.isNotEmpty()) {
                 Text(
                     "${state.providers.size} ПРОВ.",
                     style = MonoSmall,
@@ -151,7 +161,19 @@ internal fun CloudModelsBlock(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            DisclosureChevron(expanded = expanded)
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(palette.nested)
+                    .border(1.dp, palette.hairline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                DisclosureChevron(
+                    expanded = expanded,
+                    tint = if (expanded) palette.silver else palette.textSecondary,
+                )
+            }
         }
         AnimatedVisibility(
             visible = expanded,
@@ -159,14 +181,7 @@ internal fun CloudModelsBlock(
             exit = disclosureExit(),
         ) {
             Column {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "OpenAI-совместимый адрес и ключ. Модель отвечает через интернет, " +
-                        "локальный файл при этом не нужен.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
                 if (state.providers.isEmpty()) {
                     Column(
@@ -234,11 +249,7 @@ internal fun CloudModelsBlock(
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = palette.card,
             title = {
-                Column {
-                    Eyebrow(text = "облачные модели", color = palette.textMuted)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Удалить провайдера?", style = MaterialTheme.typography.titleLarge)
-                }
+                Text("Удалить провайдера?", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Text(
@@ -249,19 +260,20 @@ internal fun CloudModelsBlock(
                 )
             },
             confirmButton = {
-                TextButton(
+                ObsidianDialogButton(
+                    text = "Удалить",
                     onClick = {
                         onDelete(provider.id)
                         pendingDelete = null
                     },
-                ) {
-                    Text("Удалить", color = palette.error)
-                }
+                    destructive = true,
+                )
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text("Отмена", color = palette.textSecondary)
-                }
+                ObsidianDialogButton(
+                    text = "Отмена",
+                    onClick = { pendingDelete = null },
+                )
             },
         )
     }
@@ -285,31 +297,31 @@ private fun ProviderCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(CardShape)
+            .padding(vertical = 5.dp)
+            .clip(PanelShape)
             .background(palette.card)
-            .border(1.dp, if (active) palette.silver.copy(alpha = 0.38f) else palette.hairline, CardShape),
+            .border(1.dp, if (active) palette.silver.copy(alpha = 0.42f) else palette.hairlineStrong, PanelShape),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .pressable(onClick = { modelsExpanded = !modelsExpanded })
-                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 Modifier
-                    .size(32.dp)
-                    .clip(MaterialTheme.shapes.extraSmall)
+                    .size(38.dp)
+                    .clip(CircleShape)
                     .background(palette.nested)
-                    .border(1.dp, palette.hairline, MaterialTheme.shapes.extraSmall),
+                    .border(1.dp, palette.hairline, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     AppIcons.Cloud,
                     contentDescription = null,
                     tint = if (active) palette.silver else palette.silverDim,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Spacer(Modifier.width(10.dp))
@@ -357,28 +369,45 @@ private fun ProviderCard(
                 }
             }
             Spacer(Modifier.width(6.dp))
-            DisclosureChevron(
-                expanded = modelsExpanded,
-                tint = if (modelsExpanded) palette.silver else palette.textSecondary,
-            )
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(palette.nested)
+                    .border(1.dp, palette.hairline, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                DisclosureChevron(
+                    expanded = modelsExpanded,
+                    tint = if (modelsExpanded) palette.silver else palette.textSecondary,
+                )
+            }
+            Spacer(Modifier.width(5.dp))
             ObsidianIconButton(
                 icon = Icons.Outlined.Create,
                 contentDescription = "Изменить провайдера",
                 onClick = onEdit,
                 enabled = enabled,
+                container = palette.nested,
+                borderColor = palette.hairline,
                 tint = palette.textSecondary,
-                size = 32.dp,
-                iconSize = 15.dp,
+                size = 38.dp,
+                iconSize = 17.dp,
+                shape = CircleShape,
                 pressEffect = false,
             )
+            Spacer(Modifier.width(5.dp))
             ObsidianIconButton(
                 icon = Icons.Outlined.Delete,
                 contentDescription = "Удалить провайдера",
                 onClick = onDelete,
                 enabled = enabled,
+                container = palette.nested,
+                borderColor = palette.hairline,
                 tint = palette.textMuted,
-                size = 32.dp,
-                iconSize = 15.dp,
+                size = 38.dp,
+                iconSize = 17.dp,
+                shape = CircleShape,
                 pressEffect = false,
             )
         }
@@ -395,16 +424,23 @@ private fun ProviderCard(
                         "Список моделей пуст — измените провайдера и добавьте вручную.",
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textSecondary,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     )
                 } else {
-                    provider.models.forEach { modelId ->
-                        CloudModelRow(
-                            modelId = modelId,
-                            active = modelId == activeModelId,
-                            enabled = enabled,
-                            onClick = { onSelect(modelId) },
-                        )
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        provider.models.forEach { modelId ->
+                            CloudModelRow(
+                                modelId = modelId,
+                                active = modelId == activeModelId,
+                                enabled = enabled,
+                                onClick = { onSelect(modelId) },
+                            )
+                        }
                     }
                 }
             }
@@ -420,37 +456,67 @@ private fun CloudModelRow(
     onClick: () -> Unit,
 ) {
     val palette = ObsidianTheme.palette
+    val bg = if (active) palette.silver.copy(alpha = 0.14f) else palette.nested
+    val border = if (active) palette.silver.copy(alpha = 0.55f) else palette.hairlineStrong
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .clip(PillShape)
+            .background(bg)
+            .border(1.dp, border, PillShape)
             .pressable(enabled = enabled, hapticsEnabled = true, onClick = onClick)
-            .padding(start = 13.dp, end = 11.dp, top = 9.dp, bottom = 9.dp),
+            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StateDot(
-            color = if (active) palette.silver else palette.textMuted,
-            size = 4.dp,
-            pulse = false,
-        )
-        Spacer(Modifier.width(9.dp))
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(if (active) palette.silver.copy(alpha = 0.18f) else palette.card)
+                .border(
+                    1.dp,
+                    if (active) palette.silver.copy(alpha = 0.45f) else palette.hairline,
+                    CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            StateDot(
+                color = if (active) palette.silver else palette.textMuted,
+                size = 5.dp,
+                pulse = false,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
         Text(
             modelId,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (active) palette.textPrimary else palette.textSecondary,
-            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (active) palette.textPrimary else palette.textPrimary.copy(alpha = 0.9f),
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(8.dp))
         if (active) {
             Box(
                 Modifier
                     .clip(PillShape)
-                    .background(palette.silver.copy(alpha = 0.12f))
-                    .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
-                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                    .background(palette.silver.copy(alpha = 0.18f))
+                    .border(1.dp, palette.silver.copy(alpha = 0.45f), PillShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
                 Text("АКТИВНА", style = EyebrowStyle, color = palette.silver)
+            }
+        } else {
+            Box(
+                Modifier
+                    .clip(PillShape)
+                    .background(palette.card)
+                    .border(1.dp, palette.hairline, PillShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text("ВЫБРАТЬ", style = EyebrowStyle, color = palette.textSecondary)
             }
         }
     }
@@ -505,21 +571,12 @@ internal fun ProviderEditorPage(
             .padding(horizontal = 20.dp)
             .padding(bottom = 32.dp),
     ) {
-        Eyebrow(text = "облачные модели", color = palette.textMuted)
-        Spacer(Modifier.height(7.dp))
         Text(
             if (draft.id == null) "Новый провайдер" else "Провайдер",
             style = MaterialTheme.typography.headlineSmall,
             color = palette.textPrimary,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "OpenAI-совместимый API: POST /chat/completions и GET /models. " +
-                "Ключ хранится в приватной папке приложения и не попадает в резервные копии.",
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textSecondary,
-        )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
         CloudField(
             label = "название",
@@ -566,14 +623,7 @@ internal fun ProviderEditorPage(
                 color = palette.textMuted,
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Получите список у провайдера или добавьте идентификатор вручную, " +
-                "если /models недоступен.",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textMuted,
-        )
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ObsidianButton(
                 text = if (editor.fetching) "Получаю список…" else "Получить список моделей",
@@ -688,37 +738,33 @@ internal fun ProviderEditorPage(
                         },
                         enabled = manualInput.isNotBlank(),
                         container = palette.nested,
-                        borderColor = palette.hairline,
+                        borderColor = palette.hairlineStrong,
                         tint = palette.textPrimary,
-                        size = 40.dp,
-                        iconSize = 18.dp,
+                        size = 48.dp,
+                        iconSize = 20.dp,
+                        shape = CircleShape,
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-        Hairline()
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Eyebrow(text = "проверка api", color = palette.textMuted)
-            Spacer(Modifier.weight(1f))
-            if (editor.probing) {
-                StateDot(color = palette.silver, size = 4.dp, pulse = true)
-                Spacer(Modifier.width(6.dp))
-                Text("ПРОВЕРКА", style = MonoSmall, color = palette.silver)
+        if (editor.probing || editor.probe.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Hairline()
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Eyebrow(text = "проверка api", color = palette.textMuted)
+                Spacer(Modifier.weight(1f))
+                if (editor.probing) {
+                    StateDot(color = palette.silver, size = 4.dp, pulse = true)
+                    Spacer(Modifier.width(6.dp))
+                    Text("ПРОВЕРКА", style = MonoSmall, color = palette.silver)
+                }
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "Кнопка ▶ у модели отправляет два коротких запроса и показывает, какие " +
-                "параметры генерации этот API принимает.",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textMuted,
-        )
-        if (editor.probe.isNotEmpty()) {
-            Spacer(Modifier.height(9.dp))
-            ProbeReport(rows = editor.probe)
+            if (editor.probe.isNotEmpty()) {
+                Spacer(Modifier.height(9.dp))
+                ProbeReport(rows = editor.probe)
+            }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -749,19 +795,16 @@ internal fun CloudCompatControls(
     val palette = ObsidianTheme.palette
     CompatSwitch(
         label = "Отправлять top_k",
-        description = "Вне спецификации OpenAI: часть API отвергает это поле.",
         checked = compat.topK,
         onChange = { checked -> onUpdate { it.copy(topK = checked) } },
     )
     CompatSwitch(
         label = "Отправлять temperature",
-        description = "Некоторые reasoning-модели принимают только значение по умолчанию.",
         checked = compat.temperature,
         onChange = { checked -> onUpdate { it.copy(temperature = checked) } },
     )
     CompatSwitch(
         label = "Отправлять top_p",
-        description = "Отключается вместе с temperature на строгих API.",
         checked = compat.topP,
         onChange = { checked -> onUpdate { it.copy(topP = checked) } },
     )
@@ -864,7 +907,7 @@ private fun MaxTokensFieldControl(
 @Composable
 private fun CompatSwitch(
     label: String,
-    description: String,
+    description: String? = null,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
@@ -873,7 +916,7 @@ private fun CompatSwitch(
         Modifier
             .fillMaxWidth()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 7.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
@@ -882,7 +925,9 @@ private fun CompatSwitch(
                 .padding(end = 12.dp),
         ) {
             Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
-            Text(description, style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+            if (!description.isNullOrBlank()) {
+                Text(description, style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+            }
         }
         ObsidianSwitch(checked = checked, onCheckedChange = onChange)
     }
@@ -899,25 +944,30 @@ private fun ManualModelRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 3.dp)
+            .heightIn(min = 50.dp)
+            .clip(PillShape)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, PillShape)
+            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(18.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .size(24.dp)
+                .clip(CircleShape)
                 .background(palette.silver)
-                .border(1.dp, palette.silver, RoundedCornerShape(5.dp)),
+                .border(1.dp, palette.silver, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 AppIcons.Check,
                 contentDescription = null,
                 tint = palette.onSilver,
-                modifier = Modifier.size(12.dp),
+                modifier = Modifier.size(14.dp),
             )
         }
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 modelId,
@@ -932,14 +982,19 @@ private fun ManualModelRow(
                 color = palette.textMuted,
             )
         }
+        Spacer(Modifier.width(6.dp))
         ProbeButton(polling = polling, onProbe = onProbe)
+        Spacer(Modifier.width(5.dp))
         ObsidianIconButton(
             icon = Icons.Outlined.Delete,
             contentDescription = "Убрать модель",
             onClick = onRemove,
+            container = palette.nested,
+            borderColor = palette.hairline,
             tint = palette.textMuted,
-            size = 30.dp,
-            iconSize = 14.dp,
+            size = 38.dp,
+            iconSize = 16.dp,
+            shape = CircleShape,
             pressEffect = false,
         )
     }
@@ -958,6 +1013,15 @@ private fun SelectableModelRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .heightIn(min = 50.dp)
+            .clip(PillShape)
+            .background(if (checked) palette.nested else palette.card)
+            .border(
+                1.dp,
+                if (checked) palette.silver.copy(alpha = 0.42f) else palette.hairline,
+                PillShape,
+            )
             .toggleable(
                 value = checked,
                 role = Role.Checkbox,
@@ -966,19 +1030,19 @@ private fun SelectableModelRow(
                     onCheckedChange(it)
                 },
             )
-            .padding(vertical = 4.dp),
+            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val fill = if (checked) palette.silver else Color.Transparent
         Box(
             Modifier
-                .size(18.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .size(24.dp)
+                .clip(CircleShape)
                 .background(fill)
                 .border(
                     1.dp,
                     if (checked) palette.silver else palette.hairlineStrong,
-                    RoundedCornerShape(5.dp),
+                    CircleShape,
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -987,11 +1051,11 @@ private fun SelectableModelRow(
                     AppIcons.Check,
                     contentDescription = null,
                     tint = palette.onSilver,
-                    modifier = Modifier.size(12.dp),
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
             modelId,
             style = MaterialTheme.typography.bodySmall,
@@ -1000,6 +1064,7 @@ private fun SelectableModelRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        Spacer(Modifier.width(6.dp))
         ProbeButton(polling = polling, onProbe = onProbe)
     }
 }
@@ -1012,9 +1077,12 @@ private fun ProbeButton(polling: Boolean, onProbe: () -> Unit) {
         contentDescription = "Проверить API этой моделью",
         onClick = onProbe,
         enabled = !polling,
+        container = palette.nested,
+        borderColor = palette.hairline,
         tint = palette.silverDim,
-        size = 30.dp,
-        iconSize = 13.dp,
+        size = 38.dp,
+        iconSize = 16.dp,
+        shape = CircleShape,
         pressEffect = false,
     )
 }
@@ -1157,7 +1225,16 @@ private fun CloudKeyField(
                         )
                     }
                 }
-                TextButton(onClick = { visible = !visible }) {
+                Box(
+                    Modifier
+                        .heightIn(min = 36.dp)
+                        .clip(PillShape)
+                        .background(palette.nested)
+                        .border(1.dp, palette.hairline, PillShape)
+                        .pressable(hapticsEnabled = false, onClick = { visible = !visible })
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         if (visible) "скрыть" else "показать",
                         style = MaterialTheme.typography.labelSmall,
@@ -1166,12 +1243,6 @@ private fun CloudKeyField(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Хранится локально как ${maskKey(value)}. Ключ не пишется в логи.",
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textMuted,
-        )
     }
 }
 

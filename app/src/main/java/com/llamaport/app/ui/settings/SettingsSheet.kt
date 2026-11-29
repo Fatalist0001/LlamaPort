@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -126,14 +127,16 @@ private data class ToolOption(
 )
 
 private val TOOL_OPTIONS = listOf(
+    ToolOption("run_python", "run_python", "Python 3.12 и файлы песочницы"),
+    ToolOption("list_dir", "list_dir", "Список файлов и папок"),
+    ToolOption("read_file", "read_file", "Чтение файла"),
+    ToolOption("write_file", "write_file", "Создание и запись файла"),
+    ToolOption("edit_file", "edit_file", "Замена текста в файле"),
+    ToolOption("search_files", "search_files", "Поиск по файлам"),
+    ToolOption("delete_file", "delete_file", "Удаление файлов и папок"),
+    ToolOption("move_file", "move_file", "Перемещение и переименование"),
     ToolOption("get_time", "get_time", "Текущие дата и время"),
-    ToolOption("calculator", "calculator", "Арифметические выражения"),
-    ToolOption("read_file", "read_file", "Чтение файла из песочницы"),
-    ToolOption("write_file", "write_file", "Запись файла в песочницу"),
-    ToolOption("list_dir", "list_dir", "Список файлов песочницы"),
-    ToolOption("notes", "notes", "Заметки в песочнице"),
-    ToolOption("http_get", "http_get", "HTTP GET, только http(s), ответ до 64 КБ"),
-    ToolOption("run_js", "run_js", "JavaScript в QuickJS, таймаут 8 с, память 32 МБ"),
+    ToolOption("http_get", "http_get", "HTTP(S) GET-запрос"),
 )
 
 /** Model-loading settings. Changes take effect only on the next load/reload. */
@@ -150,21 +153,14 @@ internal fun SettingsSheet(
 
     SettingsPage {
         Reveal(index = 0) {
-            SettingsPageHeader(
-                eyebrow = "инференс",
-                title = "Настройки модели",
-                description = "Контекст, потоки, пакеты, Flash Attention, mmap и тип KV-кэша " +
-                    "применяются после следующей загрузки или перезагрузки модели.",
-            )
+            SettingsPageHeader(title = "Настройки модели")
         }
 
         if (state.activeCloud != null) {
             Spacer(Modifier.height(12.dp))
             Reveal(index = 1) {
                 Notice(
-                    text = "Сейчас активна облачная модель. Контекст, потоки, пакеты, " +
-                        "Flash Attention, mmap и KV-кэш относятся только к локальным " +
-                        "моделям и для облачной не используются.",
+                    text = "Сейчас активна облачная модель — эти настройки только для локальных.",
                     color = palette.textSecondary,
                 )
             }
@@ -175,7 +171,6 @@ internal fun SettingsSheet(
             SettingsSection(
                 index = "01",
                 title = "Память и скорость",
-                subtitle = "Контекст, потоки, Flash Attention",
                 expanded = memoryExpanded,
                 onToggle = { memoryExpanded = !memoryExpanded },
             ) {
@@ -303,13 +298,6 @@ internal fun SettingsSheet(
                     value = settings.flashAttn,
                     onChange = { index -> onUpdate { it.copy(flashAttn = index) } },
                 )
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    "«Авто» включает внимание с учётом типа KV-кэша; «Вкл» может ускорить " +
-                        "генерацию, «Выкл» — запасной вариант.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textMuted,
-                )
             }
         }
 
@@ -318,20 +306,18 @@ internal fun SettingsSheet(
             SettingsSection(
                 index = "02",
                 title = "Продвинутое",
-                subtitle = "mmap и тип KV-кэша",
                 expanded = advancedExpanded,
                 onToggle = { advancedExpanded = !advancedExpanded },
             ) {
                 SwitchRow(
                     label = "mmap модели",
-                    description = "Не копировать веса в память целиком; экономит RAM, но файл " +
-                        "должен оставаться на месте.",
+                    description = "Не копирует веса целиком в RAM",
                     checked = settings.useMmap,
                     onChange = { checked -> onUpdate { it.copy(useMmap = checked) } },
                 )
                 SwitchRow(
                     label = "KV-кэш q8_0",
-                    description = "Сжимает кэш контекста примерно вдвое (нужен Flash Attention).",
+                    description = "Сжимает кэш контекста вдвое (нужен Flash Attention)",
                     checked = settings.kvType == 1,
                     onChange = { checked -> onUpdate { it.copy(kvType = if (checked) 1 else 0) } },
                 )
@@ -342,15 +328,6 @@ internal fun SettingsSheet(
         Spacer(Modifier.height(16.dp))
         Reveal(index = 3) {
             Column {
-                Hairline()
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "Контекст, потоки, пакеты, Flash Attention, mmap и тип KV применяются " +
-                        "после перезагрузки модели.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textMuted,
-                )
-                Spacer(Modifier.height(10.dp))
                 ObsidianButton(
                     text = "Перезагрузить модель",
                     onClick = onReload,
@@ -401,17 +378,11 @@ internal fun GenerationSettingsSheet(
     SettingsPage {
         Reveal(index = 0) {
             Column {
-                SettingsPageHeader(
-                    eyebrow = "генерация",
-                    title = "Параметры генерации",
-                    description = "Изменения применяются при следующей отправке сообщения — " +
-                        "без перезагрузки модели.",
-                )
+                SettingsPageHeader(title = "Параметры генерации")
                 if (state.generating) {
                     Spacer(Modifier.height(8.dp))
                     Notice(
-                        text = "Текущий ответ и его вызовы инструментов продолжаются " +
-                            "с прежними настройками.",
+                        text = "Текущий ответ продолжается с прежними настройками.",
                         color = palette.textSecondary,
                     )
                 }
@@ -423,7 +394,6 @@ internal fun GenerationSettingsSheet(
             SettingsSection(
                 index = "01",
                 title = "Поведение",
-                subtitle = "Промпт, температура, лимиты",
                 expanded = behaviorExpanded,
                 onToggle = { behaviorExpanded = !behaviorExpanded },
             ) {
@@ -438,12 +408,6 @@ internal fun GenerationSettingsSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textPrimary,
                 )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "Точность или свобода генерации",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textMuted,
-                )
                 Spacer(Modifier.height(9.dp))
                 TemperaturePresets(
                     settings = settings,
@@ -457,12 +421,6 @@ internal fun GenerationSettingsSheet(
                         }
                     },
                     onCustom = { detailsExpanded = true },
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "«Точно» — короче и по делу, «Творчески» — свободнее и разнообразнее.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textMuted,
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -575,14 +533,12 @@ internal fun GenerationSettingsSheet(
             SettingsSection(
                 index = "02",
                 title = "Инструменты",
-                subtitle = "Разрешения для следующего запроса",
                 expanded = toolsExpanded,
                 onToggle = { toolsExpanded = !toolsExpanded },
             ) {
                 SwitchRow(
                     label = "Разрешить инструменты",
-                    description = "Модель сможет вызывать калькулятор, файлы в песочнице и другие " +
-                        "инструменты.",
+                    description = "Песочница чата и Python 3.12",
                     checked = settings.toolsEnabled,
                     onChange = { checked -> onUpdate { it.copy(toolsEnabled = checked) } },
                 )
@@ -617,13 +573,6 @@ internal fun GenerationSettingsSheet(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Файлы доступны только в папке sandbox приложения. http_get и run_js " +
-                                "по умолчанию выключены.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textMuted,
-                        )
                     }
                 }
             }
@@ -639,14 +588,6 @@ internal fun GenerationSettingsSheet(
                     expanded = compatExpanded,
                     onToggle = { compatExpanded = !compatExpanded },
                 ) {
-                    Text(
-                        "API не сообщает, какие параметры он принимает. Лишние поля " +
-                            "отключаются автоматически при первой ошибке и запоминаются; " +
-                            "здесь их можно включить или выключить вручную.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textMuted,
-                    )
-                    Spacer(Modifier.height(8.dp))
                     CloudCompatControls(
                         compat = cloudCompat,
                         probing = state.cloudEditor.probing,
@@ -674,25 +615,24 @@ private fun SettingsPage(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun SettingsPageHeader(
-    eyebrow: String,
     title: String,
-    description: String,
+    description: String? = null,
 ) {
     val palette = ObsidianTheme.palette
     Column {
-        Eyebrow(text = eyebrow, color = palette.textMuted)
-        Spacer(Modifier.height(7.dp))
         Text(
             title,
             style = MaterialTheme.typography.headlineSmall,
             color = palette.textPrimary,
         )
-        Spacer(Modifier.height(5.dp))
-        Text(
-            description,
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textSecondary,
-        )
+        if (!description.isNullOrBlank()) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                description,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textSecondary,
+            )
+        }
     }
 }
 
@@ -700,7 +640,7 @@ private fun SettingsPageHeader(
 private fun SettingsSection(
     index: String,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     expanded: Boolean,
     onToggle: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -733,10 +673,10 @@ private fun SettingsSection(
         ) {
             Box(
                 Modifier
-                    .size(30.dp)
-                    .clip(MaterialTheme.shapes.extraSmall)
+                    .size(34.dp)
+                    .clip(CircleShape)
                     .background(palette.nested)
-                    .border(1.dp, palette.hairline, MaterialTheme.shapes.extraSmall),
+                    .border(1.dp, palette.hairline, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(index, style = MonoSmall, color = palette.silverDim)
@@ -748,18 +688,20 @@ private fun SettingsSection(
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                 )
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(palette.nested)
                     .border(1.dp, palette.hairline, CircleShape),
@@ -770,7 +712,7 @@ private fun SettingsSection(
                     contentDescription = if (expanded) "Свернуть" else "Открыть",
                     tint = if (expanded) palette.silver else palette.textSecondary,
                     modifier = Modifier
-                        .size(17.dp)
+                        .size(18.dp)
                         .graphicsLayer { rotationZ = chevron },
                 )
             }
@@ -908,8 +850,13 @@ private fun DetailsToggle(
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 4.dp)
+            .heightIn(min = 44.dp)
+            .clip(PillShape)
+            .background(palette.nested)
+            .border(1.dp, palette.hairline, PillShape)
             .pressable(onClick = onToggle)
-            .padding(vertical = 11.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -958,12 +905,13 @@ private fun FlashAttentionControl(
             Box(
                 Modifier
                     .weight(1f)
+                    .heightIn(min = 42.dp)
                     .clip(PillShape)
                     .background(selectedBackground)
                     .pressable(
                         hapticsEnabled = true,
                     ) { onChange(index) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1179,7 +1127,7 @@ private fun <T> ExactNumberField(
 @Composable
 private fun SwitchRow(
     label: String,
-    description: String,
+    description: String? = null,
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
@@ -1201,11 +1149,13 @@ private fun SwitchRow(
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textPrimary,
             )
-            Text(
-                description,
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textMuted,
-            )
+            if (!description.isNullOrBlank()) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textMuted,
+                )
+            }
         }
         ObsidianSwitch(
             checked = checked,
@@ -1225,6 +1175,7 @@ private fun ToolRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .toggleable(
                 value = checked,
                 role = Role.Checkbox,
@@ -1233,7 +1184,7 @@ private fun ToolRow(
                     onCheckedChange(it)
                 },
             )
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val reduced = LocalReducedMotion.current
@@ -1244,13 +1195,13 @@ private fun ToolRow(
         )
         Box(
             Modifier
-                .size(20.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .size(22.dp)
+                .clip(RoundedCornerShape(7.dp))
                 .background(fill)
                 .border(
                     1.dp,
                     if (checked) palette.silver else palette.hairlineStrong,
-                    RoundedCornerShape(6.dp),
+                    RoundedCornerShape(7.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -1259,7 +1210,7 @@ private fun ToolRow(
                     imageVector = AppIcons.Check,
                     contentDescription = null,
                     tint = palette.onSilver,
-                    modifier = Modifier.size(13.dp),
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
