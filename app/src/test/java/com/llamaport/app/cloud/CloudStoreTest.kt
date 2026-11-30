@@ -122,6 +122,33 @@ class CloudStoreTest {
     }
 
     @Test
+    fun `vision survives round trip only for the verified provider and model`() {
+        val p = CloudProvider("p", "One", "https://first/v1", models = listOf("a", "b"),
+            visionByModel = mapOf("a" to VisionSupport.Supported, "b" to VisionSupport.Unsupported,
+                "removed" to VisionSupport.Supported))
+        store().save(listOf(p, p.copy(id = "other", visionByModel = emptyMap())), CloudModelRef("p", "a"))
+        val loaded = store().load()
+        assertEquals(CloudModelRef("p", "a"), loaded.active)
+        assertTrue(loaded.providers[0].canSeeScreen("a"))
+        assertEquals(mapOf("a" to VisionSupport.Supported, "b" to VisionSupport.Unsupported), loaded.providers[0].visionByModel)
+        assertTrue(!loaded.providers[1].canSeeScreen("a"))
+        assertTrue(!p.copy(baseUrl = "http://first").canSeeScreen("a"))
+    }
+
+    @Test
+    fun `unrecognized and legacy vision fields fail closed`() {
+        File(folder.root, CloudStore.FILE_NAME).writeText("""{"version":1,"providers":[{"id":"p","name":"P","baseUrl":"https://x","models":["a","b"],"visionByModel":{"a":"enabled"}}]}""")
+        val p = store().load().providers.single()
+        assertEquals(VisionSupport.Unknown, p.visionByModel["a"])
+        assertTrue(!p.canSeeScreen("a") && !p.canSeeScreen("b"))
+        val draft = CloudProviderDraft("p", "Renamed", "https://x/", "", models = p.models)
+        assertTrue(p.matchesDraft(draft))
+        assertTrue(!p.matchesDraft(draft.copy(baseUrl = "https://other")))
+        assertTrue(!p.matchesDraft(draft.copy(apiKey = "new")))
+        assertTrue(!p.matchesDraft(draft.copy(id = null)))
+    }
+
+    @Test
     fun `key masking never reveals the whole secret`() {
         assertEquals("без ключа", maskKey(""))
         assertEquals("без ключа", maskKey("   "))

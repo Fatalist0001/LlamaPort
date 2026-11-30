@@ -108,6 +108,10 @@ class CloudStore(
             apiKey = obj.optString("apiKey"),
             models = models,
             compat = compatFromJson(obj.optJSONObject("compat")),
+            visionByModel = buildMap {
+                val saved = obj.optJSONObject("visionByModel") ?: return@buildMap
+                for (model in models) if (saved.has(model)) put(model, VisionSupport.fromWire(saved.optString(model)))
+            },
         )
     }
 
@@ -120,6 +124,9 @@ class CloudStore(
         for (model in provider.models) modelsArray.put(model)
         put("models", modelsArray)
         put("compat", compatToJson(provider.compat))
+        if (provider.visionByModel.isNotEmpty()) put("visionByModel", JSONObject().apply {
+            provider.visionByModel.forEach { (model, status) -> if (model in provider.models) put(model, status.wire) }
+        })
     }
 
     private fun compatFromJson(obj: JSONObject?): CloudCompat {

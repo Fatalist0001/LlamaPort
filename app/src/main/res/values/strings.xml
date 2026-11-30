@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LlamaPort</string>
+    <string name="phone_accessibility_label">LlamaPort · Ассистент телефона</string>
+    <string name="phone_accessibility_description">По вашему запросу LlamaPort читает доступные элементы текущего экрана и выполняет действия в приложениях. Снимок экрана возможен только в разрешённом режиме. Во время задачи видна панель со Стоп. Включение службы само по себе не запускает задачу.</string>
 </resources>

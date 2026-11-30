@@ -61,6 +61,11 @@ object CloudWire {
         return base.trimEnd('/')
     }
 
+    fun allowsPrivateScreen(base: String): Boolean = runCatching {
+        val uri = URI(normalizeBaseUrl(base))
+        uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null
+    }.getOrDefault(false)
+
     /** "https://api.openai.com" → "https://api.openai.com/v1", or null when a path exists. */
     fun withV1(baseUrl: String): String? {
         val uri = runCatching { URI(baseUrl) }.getOrNull() ?: return null
@@ -72,6 +77,17 @@ object CloudWire {
     fun chatEndpoint(baseUrl: String): String = "${baseUrl.trimEnd('/')}/chat/completions"
 
     fun modelsEndpoint(baseUrl: String): String = "${baseUrl.trimEnd('/')}/models"
+
+    /** A transient screen observation. Never serialize this object in chat history. */
+    fun imageObservation(text: String, mime: String, bytes: ByteArray): JSONObject {
+        require(mime == "image/png" || mime == "image/jpeg" || mime == "image/webp") { "Недопустимый формат изображения" }
+        require(bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) { "Недопустимый размер изображения" }
+        val url = "data:$mime;base64," + java.util.Base64.getEncoder().encodeToString(bytes)
+        val parts = JSONArray()
+            .put(JSONObject().put("type", "text").put("text", text))
+            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", url)))
+        return JSONObject().put("role", "user").put("content", parts)
+    }
 
     fun buildChatBody(
         model: String,

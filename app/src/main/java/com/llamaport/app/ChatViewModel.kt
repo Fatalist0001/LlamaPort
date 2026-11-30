@@ -33,7 +33,17 @@ import com.llamaport.app.cloud.CloudProvider
 import com.llamaport.app.cloud.CloudProviderDraft
 import com.llamaport.app.cloud.CloudStore
 import com.llamaport.app.cloud.CloudWire
+import com.llamaport.app.cloud.VisionProbeResult
+import com.llamaport.app.cloud.VisionSupport
+import com.llamaport.app.cloud.matchesDraft
 import com.llamaport.app.cloud.cloudInfoLine
+import com.llamaport.app.phone.PhoneCloudBrain
+import com.llamaport.app.phone.PhoneConfig
+import com.llamaport.app.phone.PhoneRuntime
+import com.llamaport.app.phone.PhoneTrust
+import com.llamaport.app.phone.PhoneTurn
+import com.llamaport.app.phone.phoneBinding
+import com.llamaport.app.phone.phoneEndpoint
 import com.llamaport.app.ui.glass.GlassSettings
 import com.llamaport.app.ui.glass.GlassSettingsStore
 import kotlinx.coroutines.CompletableDeferred
@@ -70,6 +80,8 @@ data class ChatMessage(
     val toolArgs: String? = null,
     val toolResult: String? = null,
     val attachments: List<Attachment> = emptyList(),
+    val phoneRun: String? = null,
+    val phoneTerminal: Boolean = false,
 )
 
 /** Per-answer performance numbers shown under an assistant message. */
@@ -304,6 +316,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val attachmentsDir: File = File(app.filesDir, "attachments").apply { mkdirs() }
     private val promptCacheDir: File = File(app.filesDir, "prompt_cache").apply { mkdirs() }
     private val chatStore = ChatStore(app.filesDir)
+    private val phoneRuntime = PhoneRuntime.of(app)
+    internal val phone get() = phoneRuntime.coordinator
+    private val phoneJournal get() = phoneRuntime.journal
     private val sessionMessages = java.util.concurrent.ConcurrentHashMap<String, List<ChatMessage>>()
     private val activityManager = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     private val toolRegistry = ToolRegistry(app)
@@ -312,6 +327,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
     private val cloudClient = CloudClient(logger = { message -> Log.i("CloudClient", message) })
     private var cloudSaveJob: Job? = null
+    // Editor work never borrows the transport used by chat generation.
+    private var editorEpoch = 0L
+    private var editorJob: Job? = null
+    private var editorClient: CloudClient? = null
+    private var visionClient: CloudClient? = null
+    private var probedDraft: CloudProviderDraft? = null
 
     private var saveJob: Job? = null
     private var estimateJob: Job? = null
@@ -402,6 +423,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         loadCloud()
         loadSessions()
         viewModelScope.launch {
+            var ownedGeneration = false
+            phone.state.collect { agent ->
+                if (agent.active || ownedGeneration) {
+                    _state.update { it.copy(generating = agent.active, status = if (agent.active) "Агент телефона" else null) }
+                }
+                ownedGeneration = agent.active
+            }
+        }
+        viewModelScope.launch {
             while (true) {
                 delay(5_000)
                 refreshMemory()
@@ -413,7 +443,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadSessions() {
         viewModelScope.launch {
-            val stored = withContext(Dispatchers.IO) { chatStore.load() }
+            val index = withContext(Dispatchers.IO) { chatStore.load() }
+            phoneJournal.loaded.await()
+            val archive = phoneJournal.state.value
+            // An index restored on another device may refer to a non-backed-up phone chat.
+            val normalIds = index.sessions.filterNot { it.isPhone }.mapTo(HashSet()) { it.id }
+            val stored = StoredChats(index.sessions.filterNot { it.isPhone } + archive.sessions,
+                index.messages.filterKeys { it in normalIds } + archive.messages,
+                phone.state.value.takeIf { it.active }?.sessionId ?: index.activeId)
             sessionMessages.clear()
             for ((id, messages) in stored.messages) {
                 sessionMessages[id] = messages
@@ -422,6 +459,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // thinking tags that were stored in previews before the splitter existed.
             // Empty chats without sandbox files are not part of the history and are dropped on load.
             val sessions = stored.sessions.mapNotNull { summary ->
+                if (summary.isPhone) return@mapNotNull summary
                 val messages = stored.messages[summary.id].orEmpty()
                 val count = messages.count { it.role == "user" || it.role == "assistant" }
                 val hasSandboxFiles = withContext(Dispatchers.IO) {
@@ -457,7 +495,51 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     sandboxSummary = initialSandboxSummary,
                 )
             }
+            phoneJournal.state.collect(::syncPhoneChats)
         }
+    }
+
+    private fun syncPhoneChats(archive: StoredChats) {
+        for ((id, messages) in archive.messages) sessionMessages[id] = messages
+        _state.update { state ->
+            val next = state.sessions.filterNot { it.isPhone } + archive.sessions
+            val current = archive.sessions.firstOrNull { it.id == state.activeSessionId }
+            state.copy(sessions = next,
+                activeSessionTitle = current?.title ?: state.activeSessionTitle,
+                messages = if (current != null) archive.messages[current.id].orEmpty() else state.messages)
+        }
+        // Only the opaque session pointers pass through the ordinary index writer.
+        scheduleSave()
+    }
+
+    /** Opening or restoring a phone chat alone can never arm a run. */
+    internal fun startPhoneTask(task: String, trust: PhoneTrust, images: Boolean): Boolean {
+        fun reject(reason: String): Boolean { _state.update { it.copy(error = reason) }; return false }
+        val snap = _state.value
+        if (!snap.sessionsLoaded || snap.generating || snap.loadingModel || phone.state.value.active) return false
+        val ref = snap.activeCloud ?: return reject("Агент телефона доступен только с облачной моделью")
+        val provider = snap.providers.firstOrNull { it.id == ref.providerId && ref.modelId in it.models }
+            ?: return reject("Облачная модель недоступна")
+        if (phoneEndpoint(provider.baseUrl) == null) return reject("Агент передаёт данные экрана только по HTTPS")
+        if (!phone.state.value.connected) return reject("Включите службу «LlamaPort · Ассистент телефона» в настройках Android")
+        if (task.isBlank() || task.length > 6000) return reject("Введите задание длиной до 6000 символов")
+        if (images && (android.os.Build.VERSION.SDK_INT < 30 || !provider.canSeeScreen(ref.modelId))) return reject("Для этой модели или устройства скриншоты недоступны")
+        if (snap.pendingAttachments.isNotEmpty()) return reject("Уберите вложения: агент не отправляет файлы из чата")
+        val binding = phoneBinding(provider, ref.modelId)
+        val existing = snap.sessions.firstOrNull { it.id == snap.activeSessionId && it.isPhone && it.phoneBinding == binding }
+        val target = existing ?: phoneJournal.create(binding, ref.modelId)
+        val messages = phoneJournal.state.value.messages[target.id].orEmpty()
+        val config = PhoneConfig(target.id, ref.modelId, trust, images)
+        sessionMessages[target.id] = messages
+        _state.update { s -> s.copy(activeSessionId = target.id, activeSessionTitle = target.title,
+            sessions = s.sessions.filterNot { it.id == target.id } + target, messages = messages, input = "",
+            pendingAttachments = emptyList(), error = null, scrollRequest = s.scrollRequest + 1,
+            sandboxSummary = SandboxSummary()) }
+        val turns = messages.asSequence().filter { !it.isError && it.role in setOf("user", "assistant") }
+            .toList().takeLast(8).map { PhoneTurn(it.role, it.text) }
+        val started = phone.start(config, task, PhoneCloudBrain(provider, ref.modelId, config, snap.settings), turns)
+        scheduleSave()
+        return started
     }
 
     private fun createSummary(title: String?): SessionSummary {
@@ -623,6 +705,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 activeSessionTitle = if (id == state.activeSessionId) clean else state.activeSessionTitle,
             )
         }
+        if (_state.value.sessions.any { it.id == id && it.isPhone }) phoneJournal.rename(id, clean)
         scheduleSave()
     }
 
@@ -683,6 +766,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             _state.update { it.copy(sessions = remaining) }
         }
+        if (target.isPhone) phoneJournal.remove(id)
         scheduleSave()
     }
 
@@ -705,6 +789,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 scrollRequest = if (deleted.wasActive) state.scrollRequest + 1 else state.scrollRequest,
             )
         }
+        if (deleted.summary.isPhone) phoneJournal.restore(deleted.summary, deleted.messages)
         refreshSandboxSummary()
         scheduleSave()
     }
@@ -1056,11 +1141,33 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun clearCloudEditor() = _state.update { it.copy(cloudEditor = CloudEditorUi()) }
+    fun clearCloudEditor() {
+        editorEpoch++
+        editorJob?.cancel()
+        editorClient?.abort()
+        visionClient?.abort()
+        editorJob = null
+        editorClient = null
+        visionClient = null
+        probedDraft = null
+        _state.update { it.copy(cloudEditor = CloudEditorUi()) }
+    }
+
+    fun onCloudDraftChanged(before: CloudProviderDraft, after: CloudProviderDraft) {
+        if (!before.sameEndpoint(after)) {
+            val editor = _state.value.cloudEditor
+            val fetched = if (before.id == after.id && before.apiKey == after.apiKey &&
+                editor.resolvedBaseUrl == after.baseUrl) editor.fetchedModels else emptyList()
+            clearCloudEditor()
+            if (fetched.isNotEmpty()) _state.update { it.copy(cloudEditor = CloudEditorUi(fetchedModels = fetched)) }
+        }
+    }
 
     fun fetchCloudModels(draft: CloudProviderDraft) {
-        if (_state.value.cloudEditor.fetching) return
-        viewModelScope.launch {
+        if (_state.value.cloudEditor.fetching || _state.value.cloudEditor.probing) return
+        val epoch = ++editorEpoch
+        val client = CloudClient().also { editorClient = it }
+        editorJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     cloudEditor = it.cloudEditor.copy(
@@ -1071,7 +1178,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
             }
-            val outcome = runCatching { cloudClient.listModels(draft.baseUrl, draft.apiKey) }
+            val outcome = try { Result.success(client.listModels(draft.baseUrl, draft.apiKey)) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { Result.failure(e) }
+            if (epoch != editorEpoch) return@launch
+            editorClient = null
             _state.update { state ->
                 val editor = state.cloudEditor
                 outcome.fold(
@@ -1099,51 +1210,55 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun probeCloud(draft: CloudProviderDraft, modelId: String) {
-        if (_state.value.cloudEditor.probing || modelId.isBlank()) return
-        val existing = draft.id?.let { id -> _state.value.providers.firstOrNull { it.id == id } }
-        viewModelScope.launch {
-            _state.update {
-                it.copy(cloudEditor = it.cloudEditor.copy(probing = true, probe = emptyList()))
-            }
-            val outcome = runCatching {
-                cloudClient.probe(
-                    baseUrl = draft.baseUrl,
-                    apiKey = draft.apiKey,
-                    model = modelId,
-                    compat = existing?.compat ?: CloudCompat(),
-                )
-            }
-            _state.update { state ->
-                outcome.fold(
-                    onSuccess = { result ->
-                        val providers = if (draft.id == null) {
-                            state.providers
-                        } else {
-                            state.providers.map { provider ->
-                                if (provider.id == draft.id) provider.copy(compat = result.compat) else provider
-                            }
-                        }
-                        state.copy(
-                            providers = providers,
-                            cloudEditor = state.cloudEditor.copy(
-                                probing = false,
-                                probe = result.rows,
-                                detectedCompat = result.compat,
-                            ),
+    fun probeCloud(draft: CloudProviderDraft, modelId: String, savedModel: Boolean = false) {
+        val editor = _state.value.cloudEditor
+        if (editor.probing || editor.fetching || modelId.isBlank()) return
+        if (probedDraft?.sameEndpoint(draft) == false) clearCloudEditor()
+        val existing = _state.value.providers.firstOrNull { it.matchesDraft(draft) }
+        val epoch = ++editorEpoch
+        probedDraft = draft
+        val client = CloudClient().also { editorClient = it }
+        val privateClient = CloudClient.privateScreenClient().also { visionClient = it }
+        _state.update { it.copy(cloudEditor = it.cloudEditor.copy(probing = true, probe = emptyList(), probeModelId = modelId)) }
+        editorJob = viewModelScope.launch {
+            try {
+                val compat = existing?.compat ?: CloudCompat()
+                val api = client.probe(draft.baseUrl, draft.apiKey, modelId, compat)
+                if (epoch != editorEpoch) return@launch
+                val secure = CloudWire.allowsPrivateScreen(draft.baseUrl)
+                val result = if (api.reachable && secure) {
+                    privateClient.probeVision(draft.baseUrl, draft.apiKey, modelId, api.compat)
+                } else VisionProbeResult(VisionSupport.Unknown,
+                    if (!secure) "для передачи экрана требуется HTTPS" else "нет ответа на текстовую проверку")
+                if (epoch != editorEpoch) return@launch
+                _state.update { state ->
+                    val current = state.activeCloud
+                    val forSaved = savedModel && current?.providerId == draft.id && current?.modelId == modelId &&
+                        state.providers.any { it.matchesDraft(draft) && modelId in it.models }
+                    if (savedModel && !forSaved) return@update state.copy(cloudEditor = CloudEditorUi())
+                    val providers = if (!forSaved) state.providers else state.providers.map { p ->
+                        if (!p.matchesDraft(draft) || modelId !in p.models) p else p.copy(
+                            compat = if (api.reachable) api.compat else p.compat,
+                            visionByModel = p.visionByModel + (modelId to result.support),
                         )
-                    },
-                    onFailure = { error ->
-                        state.copy(
-                            cloudEditor = state.cloudEditor.copy(
-                                probing = false,
-                                probe = listOf(CloudProbeRow("Проверка API", false, cloudErrorMessage(error))),
-                            ),
-                        )
-                    },
-                )
+                    }
+                    state.copy(providers = providers, cloudEditor = state.cloudEditor.copy(
+                        probing = false,
+                        probe = api.rows + CloudProbeRow("Зрение · $modelId", result.support == VisionSupport.Supported, result.detail),
+                        detectedCompat = if (api.reachable) api.compat else state.cloudEditor.detectedCompat,
+                        detectedVision = state.cloudEditor.detectedVision + (modelId to result.support),
+                    ))
+                }
+                if (savedModel) persistCloud()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: CloudCancelled) { /* Closing the editor invalidates its epoch. */ }
+            catch (e: Exception) {
+                if (epoch == editorEpoch) _state.update { state -> state.copy(cloudEditor = state.cloudEditor.copy(
+                    probing = false, probe = listOf(CloudProbeRow("Проверка API · $modelId", false, cloudErrorMessage(e))),
+                )) }
+            } finally {
+                if (epoch == editorEpoch) { editorClient = null; visionClient = null }
             }
-            if (draft.id != null) persistCloud()
         }
     }
 
@@ -1160,6 +1275,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 models = provider.models,
             ),
             ref.modelId,
+            savedModel = true,
         )
     }
 
@@ -1218,6 +1334,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveCloudProvider(draft: CloudProviderDraft) {
+        if (phone.state.value.active && draft.id == _state.value.activeCloud?.providerId) {
+            setStatus("Сначала остановите агента: провайдер закреплён за текущим запуском"); return
+        }
         val name = draft.name.trim()
         if (name.isEmpty()) {
             _state.update { it.copy(error = "Укажите название провайдера") }
@@ -1230,7 +1349,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val models = draft.models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val id = draft.id ?: UUID.randomUUID().toString()
         val existing = _state.value.providers.firstOrNull { it.id == id }
-        val compat = _state.value.cloudEditor.detectedCompat ?: existing?.compat ?: CloudCompat()
+        val verified = _state.value.cloudEditor.takeIf { probedDraft?.sameEndpoint(draft) == true }
+        val original = existing?.takeIf { it.matchesDraft(draft) }
+        val compat = verified?.detectedCompat ?: original?.compat ?: CloudCompat()
+        val vision = (original?.visionByModel.orEmpty() + verified?.detectedVision.orEmpty()).filterKeys { it in models }
         val provider = CloudProvider(
             id = id,
             name = name,
@@ -1238,6 +1360,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             apiKey = draft.apiKey.trim(),
             models = models,
             compat = compat,
+            visionByModel = vision,
         )
         _state.update { state ->
             val providers = if (existing == null) {
@@ -1902,6 +2025,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun clearStatus() = _state.update { it.copy(status = null) }
 
     fun stop() {
+        if (phone.state.value.active) { phone.stop(); return }
         cancelRequested = true
         PythonRuntime.cancelCurrent()
         if (_state.value.activeCloud != null) {
@@ -1918,7 +2042,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun send() {
         val snapshot = _state.value
-        if (snapshot.generating || !snapshot.modelLoaded) return
+        if (snapshot.generating || phone.state.value.active || !snapshot.modelLoaded) return
+        // Private phone transcripts must never be replayed into a normal (or GGUF) chat.
+        if (snapshot.sessions.any { it.id == snapshot.activeSessionId && it.isPhone }) {
+            setStatus("Запустите задание через «Агент телефона» или создайте обычный чат"); return
+        }
         val text = snapshot.input.trim()
         val attachments = snapshot.pendingAttachments
         if (text.isEmpty() && attachments.isEmpty()) return
@@ -2756,6 +2884,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         saveJob?.cancel()
         estimateJob?.cancel()
         cloudSaveJob?.cancel()
+        clearCloudEditor()
+        // The service and its private journal outlive the Activity; do not cancel their run here.
         runCatching { cloudClient.abort() }
         runCatching { cloudStore.save(_state.value.providers, _state.value.activeCloud) }
         runCatching { saveNow() }

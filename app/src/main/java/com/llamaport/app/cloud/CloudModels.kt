@@ -55,6 +55,14 @@ data class CloudCompat(
     val checkedAt: Long = 0L,
 )
 
+enum class VisionSupport(val wire: String) {
+    Unknown("unknown"), Supported("supported"), Unsupported("unsupported");
+
+    companion object {
+        fun fromWire(raw: String): VisionSupport = entries.firstOrNull { it.wire == raw } ?: Unknown
+    }
+}
+
 /** A configured provider. [apiKey] may be blank for servers without auth. */
 data class CloudProvider(
     val id: String,
@@ -63,8 +71,11 @@ data class CloudProvider(
     val apiKey: String = "",
     val models: List<String> = emptyList(),
     val compat: CloudCompat = CloudCompat(),
+    val visionByModel: Map<String, VisionSupport> = emptyMap(),
 ) {
     val hasKey: Boolean get() = apiKey.isNotBlank()
+    fun canSeeScreen(modelId: String): Boolean = modelId in models &&
+        visionByModel[modelId] == VisionSupport.Supported && CloudWire.allowsPrivateScreen(baseUrl)
 }
 
 /** Identifies the active remote model. */
@@ -80,7 +91,15 @@ data class CloudProviderDraft(
     val baseUrl: String = "",
     val apiKey: String = "",
     val models: List<String> = emptyList(),
-)
+) {
+    fun sameEndpoint(other: CloudProviderDraft): Boolean = id == other.id && apiKey.trim() == other.apiKey.trim() &&
+        normalized() == other.normalized()
+
+    private fun normalized(): String = runCatching { CloudWire.normalizeBaseUrl(baseUrl) }.getOrDefault(baseUrl.trim())
+}
+
+internal fun CloudProvider.matchesDraft(draft: CloudProviderDraft): Boolean =
+    CloudProviderDraft(id = id, baseUrl = baseUrl, apiKey = apiKey).sameEndpoint(draft)
 
 /** One line of the "check API" report. */
 data class CloudProbeRow(
@@ -100,7 +119,12 @@ data class CloudEditorUi(
     val probe: List<CloudProbeRow> = emptyList(),
     /** Compat learned by the last probe, applied when the provider is saved. */
     val detectedCompat: CloudCompat? = null,
+    val probeModelId: String? = null,
+    val detectedVision: Map<String, VisionSupport> = emptyMap(),
 )
+
+/** A failed challenge is inconclusive unless the API explicitly rejects image inputs. */
+data class VisionProbeResult(val support: VisionSupport, val detail: String)
 
 /** Human-readable key state; the key itself never leaves the provider form. */
 fun maskKey(key: String): String {

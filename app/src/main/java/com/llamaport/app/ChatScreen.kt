@@ -32,15 +32,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -123,6 +120,12 @@ import com.llamaport.app.ui.glass.liquidGlass
 import com.llamaport.app.ui.glass.rememberLiquidPressState
 import com.llamaport.app.ui.models.ModelsSheet
 import com.llamaport.app.ui.models.ProviderEditorPage
+import com.llamaport.app.ui.phone.PhoneIdleBar
+import com.llamaport.app.ui.phone.PhoneRunDock
+import com.llamaport.app.ui.phone.PhoneRunHeader
+import com.llamaport.app.ui.phone.PhoneStartRequest
+import com.llamaport.app.ui.phone.PhoneStartSheet
+import com.llamaport.app.ui.phone.phoneProvider
 import com.llamaport.app.ui.robot.RobotDemoDialog
 import com.llamaport.app.ui.robot.RobotEvent
 import com.llamaport.app.ui.robot.RobotEventBus
@@ -161,6 +164,19 @@ private enum class SettingsScreen { Model, Generation }
 @Composable
 fun LlamaPortApp(viewModel: ChatViewModel) {
     val state by viewModel.state.collectAsState()
+    val phone = viewModel.phone.state.collectAsState()
+    val phoneActive by remember(phone) { derivedStateOf { phone.value.active } }
+    val shownId = state.activeSessionId
+    val chat = remember(shownId, state.sessions) { state.sessions.firstOrNull { it.id == shownId } }
+    val phoneChat = chat?.isPhone == true
+    val cloudAvailable = remember(state.activeCloud, state.providers) { state.phoneProvider() != null }
+    // This capability and its editor are intentionally not rememberSaveable.
+    var phoneRequest by remember { mutableStateOf<PhoneStartRequest?>(null) }
+    fun ordinaryChatIsCurrent(): Boolean {
+        val now = viewModel.state.value
+        return !viewModel.phone.state.value.active && phoneRequest == null && now.sessionsLoaded && now.activeSessionId == shownId &&
+            now.sessions.any { it.id == shownId && !it.isPhone }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var settingsScreen by remember { mutableStateOf<SettingsScreen?>(null) }
     var lastSettingsScreen by remember { mutableStateOf(SettingsScreen.Model) }
@@ -179,33 +195,48 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     // One stable lambda for every robot entry point: a fresh lambda on each
     // recomposition would invalidate the message list (and every bubble) on
     // every state change, even ones unrelated to the conversation.
-    val openRobotDemo = remember { { showRobotDemo = true } }
-    val openSandboxAt: (String?) -> Unit = remember {
+    val openRobotDemo: () -> Unit = remember(viewModel) {
+        { if (!viewModel.phone.state.value.active && phoneRequest == null) showRobotDemo = true }
+    }
+    val openSandboxAt: (String?) -> Unit = remember(viewModel) {
         { path ->
-            settingsScreen = null
-            showModels = false
-            sandboxInitialPath = path
-            showSandbox = true
+            if (!viewModel.phone.state.value.active && phoneRequest == null) {
+                settingsScreen = null
+                showModels = false
+                sandboxInitialPath = path
+                showSandbox = true
+            }
         }
     }
     val robotEvents = remember { RobotEventBus() }
     var stoppedManually by remember { mutableStateOf(false) }
-    var wasGenerating by remember { mutableStateOf(state.generating) }
+    val ordinaryGenerating = state.generating && !phoneActive && !phoneChat
+    var wasGenerating by remember { mutableStateOf(ordinaryGenerating) }
     var wasLoadingModel by remember { mutableStateOf(state.loadingModel) }
     var lastTypingEmitMs by remember { mutableLongStateOf(0L) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(phoneActive) {
+        if (phoneActive) {
+            phoneRequest = null
+            showModels = false
+            showSandbox = false
+            settingsScreen = null
+            showRobotDemo = false
+            if (!drawerState.isClosed) drawerState.close()
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(viewModel::importModel)
+        if (!viewModel.phone.state.value.active) uri?.let(viewModel::importModel)
     }
     val mediaPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        if (uris.isNotEmpty()) {
+        if (ordinaryChatIsCurrent() && uris.isNotEmpty()) {
             robotEvents.emit(RobotEvent.UserTyping)
+            viewModel.attachMedia(uris)
         }
-        viewModel.attachMedia(uris)
     }
     val sandboxImportPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -234,8 +265,8 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
         }
     }
 
-    LaunchedEffect(state.generating) {
-        if (wasGenerating && !state.generating) {
+    LaunchedEffect(ordinaryGenerating) {
+        if (wasGenerating && !ordinaryGenerating) {
             when {
                 stoppedManually -> stoppedManually = false
                 state.error != null ||
@@ -246,7 +277,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                 else -> robotEvents.emit(RobotEvent.GenerationCompleted)
             }
         }
-        wasGenerating = state.generating
+        wasGenerating = ordinaryGenerating
     }
 
     LaunchedEffect(state.loadingModel, state.modelLoaded) {
@@ -295,49 +326,61 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     // "+" on an empty chat does not create another one: it shakes the
     // current one so the user sees where they are.
     val onNewChat: () -> Unit = {
-        if (state.messages.isEmpty()) {
-            emptyShakeTick++
-        } else if (!state.generating) {
-            viewModel.newChat()
+        if (!viewModel.phone.state.value.active && phoneRequest == null) {
+            if (state.messages.isEmpty() && !phoneChat) {
+                emptyShakeTick++
+            } else if (!state.generating) {
+                viewModel.newChat()
+            }
+        }
+    }
+    val openPhoneStart: () -> Unit = {
+        val now = viewModel.state.value
+        if (!viewModel.phone.state.value.active && phoneRequest == null && now.activeSessionId == shownId) {
+            phoneRequest = PhoneStartRequest.open(now)
         }
     }
 
     val palette = ObsidianTheme.palette
     val onOpenModels: () -> Unit = {
-        settingsScreen = null
-        showSandbox = false
-        providerDraft = null
-        showModels = true
+        if (!viewModel.phone.state.value.active && phoneRequest == null) {
+            settingsScreen = null
+            showSandbox = false
+            providerDraft = null
+            showModels = true
+        }
     }
     val onOpenSettings: (SettingsScreen) -> Unit = { destination ->
-        showModels = false
-        showSandbox = false
-        settingsScreen = destination
+        if (!viewModel.phone.state.value.active && phoneRequest == null) {
+            showModels = false
+            showSandbox = false
+            settingsScreen = destination
+        }
     }
 
     val density = LocalDensity.current
     var topOverlayHeightPx by remember { mutableIntStateOf(0) }
-    var bottomBarHeightPx by remember { mutableIntStateOf(0) }
-    val showInputBar = state.modelLoaded || state.messages.isNotEmpty()
-    val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
-    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    var bottomOverlayHeightPx by remember { mutableIntStateOf(0) }
     val topPaddingDp = with(density) { topOverlayHeightPx.toDp() }
-    val bottomPaddingDp = (if (showInputBar) with(density) { bottomBarHeightPx.toDp() } else 0.dp) +
-        maxOf(navBottomDp, imeBottomDp)
+    val bottomPaddingDp = with(density) { bottomOverlayHeightPx.toDp() }
+    val runSessionId by remember(phone) { derivedStateOf { phone.value.sessionId } }
+    val showTranscript = state.messages.isNotEmpty() && (!phoneActive || (phoneChat && shownId == runSessionId))
+    val showHome = state.sessionsLoaded && state.messages.isEmpty() && !phoneActive && !phoneChat
     val autoFollow = remember { mutableStateOf(true) }
     var jumpTrigger by remember { mutableIntStateOf(0) }
 
-    ProvideLiquidBackdrop(useFullScreenBlur = state.messages.isEmpty()) { backdropModifier, dialogOverlay ->
+    ProvideLiquidBackdrop(useFullScreenBlur = showHome) { backdropModifier, dialogOverlay ->
         Box(Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                gesturesEnabled = !phoneActive && phoneRequest == null,
                 scrimColor = if (palette.isDark) {
                     palette.scrim.copy(alpha = 0.62f)
                 } else {
                     palette.scrim.copy(alpha = 0.30f)
                 },
                 drawerContent = {
-                    AppDrawer(
+                    if (!phoneActive) AppDrawer(
                         state = state,
                         // Drawer content stays composed while closed — pass visibility
                         // so the header robot does not animate offscreen.
@@ -386,7 +429,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                     // solid scrolling messages when a conversation is active.
                     Box(Modifier.fillMaxSize().then(backdropModifier)) {
                         ObsidianBackground(Modifier.fillMaxSize()) {
-                            if (state.messages.isNotEmpty()) {
+                            if (showTranscript) {
                                 MessageList(
                                     messages = state.messages,
                                     live = viewModel.live,
@@ -408,7 +451,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
 
                     // On an empty chat, HomeEmptyState sits above the recorded ObsidianBackground
                     // so its CTA button and QuickActionCards refract the background waves cleanly.
-                    if (state.messages.isEmpty()) {
+                    if (showHome) {
                         HomeEmptyState(
                             state = state,
                             shakeTick = emptyShakeTick,
@@ -422,7 +465,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                             topPadding = topPaddingDp,
                             bottomPadding = bottomPaddingDp,
                         )
-                    } else {
+                    } else if (showTranscript) {
                         JumpToLatestButton(
                             autoFollow = autoFollow,
                             modifier = Modifier
@@ -443,18 +486,22 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                             .fillMaxWidth()
                             .onSizeChanged { topOverlayHeightPx = it.height },
                     ) {
-                        ObsidianTopBar(
-                            state = state,
-                            onMenu = { scope.launch { drawerState.open() } },
-                            onModelClick = onOpenModels,
-                            onSandbox = { openSandboxAt(null) },
-                            onGenerationSettings = { onOpenSettings(SettingsScreen.Generation) },
-                            onNewChat = onNewChat,
-                        )
-                        StatusStrip(state, onFreeMemory = viewModel::freeMemory)
-                        val promptProgress = state.progress?.takeIf { it.phase == GenerationPhase.PROMPT }
+                        if (phoneActive) {
+                            PhoneRunHeader(chat?.takeIf { it.isPhone && it.id == runSessionId }?.modelName)
+                        } else {
+                            ObsidianTopBar(
+                                state = state,
+                                onMenu = { if (phoneRequest == null) scope.launch { drawerState.open() } },
+                                onModelClick = onOpenModels,
+                                onSandbox = { openSandboxAt(null) },
+                                onGenerationSettings = { onOpenSettings(SettingsScreen.Generation) },
+                                onNewChat = onNewChat,
+                            )
+                            StatusStrip(state, onFreeMemory = viewModel::freeMemory)
+                        }
+                        val promptProgress = state.progress?.takeIf { !phoneActive && it.phase == GenerationPhase.PROMPT }
                         when {
-                            state.loadingModel -> ObsidianProgressLine(
+                            !phoneActive && state.loadingModel -> ObsidianProgressLine(
                                 progress = null,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -478,7 +525,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                             )
                         }
 
-                        if (state.serviceDead) {
+                        if (!phoneActive && state.serviceDead) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -529,11 +576,12 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                         }
                     }
 
-                    // Layer 1 bottom: Snackbar + floating ChatInputBar.
+                    // Measure the entire dock, including wrapped actions, snackbar and consumed insets.
                     Column(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
+                            .onSizeChanged { bottomOverlayHeightPx = it.height }
                             .navigationBarsPadding()
                             .imePadding(),
                     ) {
@@ -541,39 +589,80 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                             hostState = snackbarHostState,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         )
-                        if (showInputBar) {
-                            ChatInputBar(
-                                state = state,
-                                modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height },
-                                onInput = { text ->
-                                    viewModel.onInputChange(text)
-                                    val now = android.os.SystemClock.uptimeMillis()
-                                    if (text.isNotEmpty() && now - lastTypingEmitMs >= 1300L) {
-                                        lastTypingEmitMs = now
-                                        robotEvents.emit(RobotEvent.UserTyping)
-                                    }
-                                },
-                                onSend = {
-                                    robotEvents.emit(RobotEvent.MessageSent)
-                                    viewModel.send()
-                                },
-                                onStop = {
-                                    stoppedManually = true
-                                    robotEvents.emit(RobotEvent.GenerationStopped)
-                                    viewModel.stop()
-                                },
-                                onAttach = {
-                                    mediaPicker.launch(mediaMimeTypes(state))
-                                },
-                                onRemoveAttachment = viewModel::removePendingAttachment,
+                        if (phoneActive) {
+                            PhoneRunDock(viewModel.phone, phone, chat?.takeIf { it.isPhone }?.id)
+                        } else if (state.sessionsLoaded && chat != null) {
+                            PhoneIdleBar(
+                                phoneChat = phoneChat,
+                                cloud = cloudAvailable,
+                                enabled = !state.generating && !state.loadingModel,
+                                onStart = openPhoneStart,
+                                onNewChat = onNewChat,
+                                onChooseModel = onOpenModels,
                             )
+                            if (!phoneChat && (state.modelLoaded || state.messages.isNotEmpty())) {
+                                ChatInputBar(
+                                    state = state,
+                                    onInput = { text ->
+                                        if (ordinaryChatIsCurrent()) {
+                                            viewModel.onInputChange(text)
+                                            val now = android.os.SystemClock.uptimeMillis()
+                                            if (text.isNotEmpty() && now - lastTypingEmitMs >= 1300L) {
+                                                lastTypingEmitMs = now
+                                                robotEvents.emit(RobotEvent.UserTyping)
+                                            }
+                                        }
+                                    },
+                                    onSend = {
+                                        if (ordinaryChatIsCurrent()) {
+                                            robotEvents.emit(RobotEvent.MessageSent)
+                                            viewModel.send()
+                                        }
+                                    },
+                                    onStop = {
+                                        if (ordinaryChatIsCurrent()) {
+                                            stoppedManually = true
+                                            robotEvents.emit(RobotEvent.GenerationStopped)
+                                            viewModel.stop()
+                                        }
+                                    },
+                                    onAttach = {
+                                        if (ordinaryChatIsCurrent()) mediaPicker.launch(mediaMimeTypes(state))
+                                    },
+                                    onRemoveAttachment = viewModel::removePendingAttachment,
+                                )
+                            }
                         }
                     }
                 }
             }
 
+            PhoneStartSheet(
+                request = phoneRequest,
+                ui = state,
+                phoneState = phone,
+                onDismiss = { phoneRequest = null },
+                onStart = { request, task, trust, images ->
+                    if (phoneRequest === request) {
+                        // Consume before dispatch (including failures). A second tap cannot start a run.
+                        phoneRequest = null
+                        val now = viewModel.state.value
+                        val agent = viewModel.phone.state.value
+                        val problem = when {
+                            !request.matches(now) -> "Получатель изменился. Откройте задачу и дайте согласие заново."
+                            agent.active || now.generating || now.loadingModel -> "Уже выполняется другая задача."
+                            !agent.connected -> "Служба отключена. Включите её в специальных возможностях Android."
+                            !viewModel.startPhoneTask(task, trust, images) && viewModel.state.value.error == null ->
+                                "Не удалось запустить задачу. Проверьте, доступна ли служба и её кнопка «Стоп»."
+                            else -> null
+                        }
+                        if (problem != null) scope.launch { snackbarHostState.showSnackbar(problem) }
+                    }
+                },
+            )
+
             LiquidBottomSheet(
-                visible = showModels,
+                visible = showModels && !phoneActive,
                 onDismissRequest = {
                     // While the provider form is open, the first dismiss returns to
                     // the list; the second one closes the sheet.
@@ -622,7 +711,11 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                     ProviderEditorPage(
                         draft = draft,
                         editor = state.cloudEditor,
-                        onDraftChange = { providerDraft = it },
+                        savedProvider = state.providers.firstOrNull { it.id == draft.id },
+                        onDraftChange = { next ->
+                            viewModel.onCloudDraftChanged(draft, next)
+                            providerDraft = next
+                        },
                         onFetch = viewModel::fetchCloudModels,
                         onProbe = { modelId -> viewModel.probeCloud(draft, modelId) },
                         onSave = { saved ->
@@ -1296,14 +1389,20 @@ internal fun SessionRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            session.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) palette.textPrimary else palette.textPrimary.copy(alpha = 0.92f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (session.isPhone) {
+                                SessionModelBadge("АГЕНТ")
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(
+                                session.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (active) palette.textPrimary else palette.textPrimary.copy(alpha = 0.92f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         val preview = session.preview.ifBlank {
                             if (session.messageCount > 0) "Думает…" else ""
                         }

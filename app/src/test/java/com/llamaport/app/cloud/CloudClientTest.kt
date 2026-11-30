@@ -192,6 +192,18 @@ class CloudClientTest {
         assertEquals("x", CloudClient(transport).chat(request()).text)
     }
 
+    @Test fun `real native proposal is isolated from narration for streamed and plain replies`() = runBlocking {
+        val call = JSONObject().put("index", 0).put("function", JSONObject().put("name", "read_screen").put("arguments", "{}"))
+        val msg = JSONObject().put("content", "Сейчас посмотрю.").put("tool_calls", JSONArray().put(call))
+        for (stream in listOf(false, true)) {
+            val body = JSONObject().put("choices", JSONArray().put(JSONObject().put(if (stream) "delta" else "message", msg))).toString()
+            val t = FakeTransport().apply { posts += if (stream) CloudHttp(200, stream = streamOf(sse(body))) else CloudHttp(200, body) }
+            val result = CloudClient(t).chat(request(CloudCompat(stream = stream)))
+            assertTrue(result.text.startsWith("Сейчас посмотрю."))
+            assertEquals("<tool_call>{\"name\":\"read_screen\",\"arguments\":{}}</tool_call>", result.nativeToolMarkers)
+        }
+    }
+
     // ----------------------------------------------------------- negotiation
 
     @Test

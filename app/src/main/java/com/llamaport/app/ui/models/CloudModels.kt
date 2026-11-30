@@ -72,6 +72,8 @@ import com.llamaport.app.cloud.CloudProbeRow
 import com.llamaport.app.cloud.CloudProvider
 import com.llamaport.app.cloud.CloudProviderDraft
 import com.llamaport.app.cloud.CloudWire
+import com.llamaport.app.cloud.VisionSupport
+import com.llamaport.app.cloud.matchesDraft
 import com.llamaport.app.cloud.MaxTokensField
 import com.llamaport.app.cloud.hostOf
 import com.llamaport.app.cloud.maskKey
@@ -529,6 +531,7 @@ private fun CloudModelRow(
 internal fun ProviderEditorPage(
     draft: CloudProviderDraft,
     editor: CloudEditorUi,
+    savedProvider: CloudProvider?,
     onDraftChange: (CloudProviderDraft) -> Unit,
     onFetch: (CloudProviderDraft) -> Unit,
     onProbe: (String) -> Unit,
@@ -546,6 +549,12 @@ internal fun ProviderEditorPage(
     }
     val valid = draft.name.isNotBlank() && draft.baseUrl.isNotBlank() && urlError == null
     val busy = editor.fetching || editor.probing
+    val savedVision = savedProvider?.takeIf { it.matchesDraft(draft) }?.visionByModel.orEmpty()
+    fun vision(modelId: String): String = when (editor.detectedVision[modelId] ?: savedVision[modelId]) {
+        VisionSupport.Supported -> "Зрение подтверждено"
+        VisionSupport.Unsupported -> "Изображения не поддерживаются"
+        else -> "Зрение не подтверждено"
+    }
 
     // The /models call may discover that the host needs a /v1 suffix; adopt the
     // corrected URL instead of making the user retype it.
@@ -640,6 +649,9 @@ internal fun ProviderEditorPage(
                 modifier = Modifier.weight(0.5f),
             )
         }
+        Spacer(Modifier.height(6.dp))
+        Text("▶ рядом с моделью проверяет API и зрение на тестовой картинке. Снимок экрана не используется.",
+            style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
         editor.fetchError?.let { error ->
             Spacer(Modifier.height(8.dp))
             Notice(text = error, color = palette.error)
@@ -668,7 +680,8 @@ internal fun ProviderEditorPage(
             manualModels.forEach { modelId ->
                 ManualModelRow(
                     modelId = modelId,
-                    polling = editor.probing,
+                    vision = vision(modelId),
+                    polling = busy,
                     onRemove = { toggleModel(modelId, false) },
                     onProbe = { onProbe(modelId) },
                 )
@@ -686,7 +699,8 @@ internal fun ProviderEditorPage(
                 SelectableModelRow(
                     modelId = modelId,
                     checked = modelId in draft.models,
-                    polling = editor.probing,
+                    vision = vision(modelId),
+                    polling = busy,
                     onCheckedChange = { checked -> toggleModel(modelId, checked) },
                     onProbe = { onProbe(modelId) },
                 )
@@ -752,7 +766,7 @@ internal fun ProviderEditorPage(
             Hairline()
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Eyebrow(text = "проверка api", color = palette.textMuted)
+                Eyebrow(text = "проверка api · ${editor.probeModelId.orEmpty()}", color = palette.textMuted)
                 Spacer(Modifier.weight(1f))
                 if (editor.probing) {
                     StateDot(color = palette.silver, size = 4.dp, pulse = true)
@@ -777,7 +791,6 @@ internal fun ProviderEditorPage(
             text = "Отмена",
             onClick = onCancel,
             style = ObsidianButtonStyle.Ghost,
-            enabled = !busy,
         )
     }
 }
@@ -935,6 +948,7 @@ private fun CompatSwitch(
 @Composable
 private fun ManualModelRow(
     modelId: String,
+    vision: String,
     polling: Boolean,
     onRemove: () -> Unit,
     onProbe: () -> Unit,
@@ -976,7 +990,7 @@ private fun ManualModelRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "добавлено вручную",
+                "Вручную · $vision",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted,
             )
@@ -1003,6 +1017,7 @@ private fun ManualModelRow(
 private fun SelectableModelRow(
     modelId: String,
     checked: Boolean,
+    vision: String,
     polling: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     onProbe: () -> Unit,
@@ -1055,14 +1070,11 @@ private fun SelectableModelRow(
             }
         }
         Spacer(Modifier.width(10.dp))
-        Text(
-            modelId,
-            style = MaterialTheme.typography.bodySmall,
-            color = palette.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f)) {
+            Text(modelId, style = MaterialTheme.typography.bodySmall, color = palette.textPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(vision, style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+        }
         Spacer(Modifier.width(6.dp))
         ProbeButton(polling = polling, onProbe = onProbe)
     }
@@ -1073,7 +1085,7 @@ private fun ProbeButton(polling: Boolean, onProbe: () -> Unit) {
     val palette = ObsidianTheme.palette
     ObsidianIconButton(
         icon = AppIcons.Play,
-        contentDescription = "Проверить API этой моделью",
+        contentDescription = "Проверить API и распознавание изображений этой моделью",
         onClick = onProbe,
         enabled = !polling,
         container = palette.nested,

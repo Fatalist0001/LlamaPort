@@ -21,6 +21,8 @@ data class SessionSummary(
     val messageCount: Int = 0,
     val preview: String = "",
     val modelName: String = "",
+    val isPhone: Boolean = false,
+    val phoneBinding: String = "",
 )
 
 data class StoredChats(
@@ -33,7 +35,7 @@ data class StoredChats(
  * Persists chat sessions as a single JSON file. The file is small (text only),
  * written atomically and only at meaningful checkpoints, not on every token.
  */
-class ChatStore(filesDir: File) {
+class ChatStore(filesDir: File, private val privatePhoneHistory: Boolean = false) {
 
     companion object {
         private const val TAG = "ChatStore"
@@ -58,6 +60,12 @@ class ChatStore(filesDir: File) {
                 val obj = array.optJSONObject(i) ?: continue
                 val id = obj.optString("id")
                 if (id.isBlank()) continue
+                val isPhone = obj.optString("kind") == "phone"
+                if (isPhone && !privatePhoneHistory) {
+                    sessions += SessionSummary(id, "Агент телефона", 0, 0, isPhone = true)
+                    messages[id] = emptyList()
+                    continue
+                }
                 val sessionMessages = ArrayList<ChatMessage>()
                 val msgs = obj.optJSONArray("messages") ?: JSONArray()
                 for (j in 0 until msgs.length()) {
@@ -72,6 +80,8 @@ class ChatStore(filesDir: File) {
                     messageCount = obj.optInt("messageCount", sessionMessages.size),
                     preview = obj.optString("preview", ""),
                     modelName = obj.optString("modelName", ""),
+                    isPhone = isPhone,
+                    phoneBinding = if (isPhone) obj.optString("phoneBinding", "") else "",
                 )
                 sessions += summary
                 messages[id] = sessionMessages
@@ -103,6 +113,12 @@ class ChatStore(filesDir: File) {
             for (summary in sessions) {
                 val obj = JSONObject()
                 obj.put("id", summary.id)
+                if (summary.isPhone) {
+                    obj.put("kind", "phone")
+                    // Backed-up history contains an opaque pointer, never even the task title.
+                    if (!privatePhoneHistory) { array.put(obj); continue }
+                    obj.put("phoneBinding", summary.phoneBinding)
+                }
                 obj.put("title", summary.title)
                 obj.put("createdAt", summary.createdAt)
                 obj.put("updatedAt", summary.updatedAt)
@@ -121,8 +137,9 @@ class ChatStore(filesDir: File) {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "$FILE_NAME.tmp")
             tmp.writeText(root.toString(2), Charsets.UTF_8)
-            if (file.exists()) file.delete()
-            check(tmp.renameTo(file)) { "rename failed" }
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            Unit
         }.onFailure {
             Log.e(TAG, "failed to save sessions: ${it.message}")
         }
@@ -149,6 +166,10 @@ class ChatStore(filesDir: File) {
         put("toolName", message.toolName ?: JSONObject.NULL)
         put("toolArgs", message.toolArgs ?: JSONObject.NULL)
         put("toolResult", message.toolResult ?: JSONObject.NULL)
+        if (privatePhoneHistory && message.phoneRun != null) {
+            put("phoneRun", message.phoneRun)
+            put("phoneTerminal", message.phoneTerminal)
+        }
         val atts = JSONArray()
         for (attachment in message.attachments) {
             atts.put(JSONObject().apply {
@@ -196,6 +217,8 @@ class ChatStore(filesDir: File) {
             toolArgs = obj.optString("toolArgs").takeIf { it.isNotBlank() && it != "null" },
             toolResult = obj.optString("toolResult").takeIf { it.isNotBlank() && it != "null" },
             attachments = attachments,
+            phoneRun = if (privatePhoneHistory) obj.optString("phoneRun").takeIf { it.isNotBlank() } else null,
+            phoneTerminal = privatePhoneHistory && obj.optBoolean("phoneTerminal", false),
         )
     }
 }

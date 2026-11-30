@@ -1,6 +1,13 @@
 package com.llamaport.app.cloud
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.FilterInputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +23,7 @@ class CloudException(
     message: String,
     val httpCode: Int = 0,
     val body: String = "",
+    val imageRejected: Boolean = false,
 ) : Exception(message)
 
 /** Generation was stopped by the user; the already streamed text is kept. */
@@ -49,6 +57,8 @@ data class CloudChatResult(
     /** Profile after negotiation: differs from the request when a parameter was dropped. */
     val compat: CloudCompat,
     val downgraded: Boolean,
+    /** Actual API tool calls, separate from narration; null for the text-only protocol. */
+    val nativeToolMarkers: String? = null,
 )
 
 data class CloudProbeResult(
@@ -89,10 +99,15 @@ interface CloudTransport {
 }
 
 /** Real HTTP transport: `HttpURLConnection`, no extra dependency in the APK. */
-class HttpUrlTransport : CloudTransport {
+class HttpUrlTransport(
+    private val privateScreen: Boolean = false,
+    private val connect: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) : CloudTransport {
 
-    @Volatile
+    private val lock = Any()
     private var active: HttpURLConnection? = null
+    @Volatile private var permanentlyAborted = false
+    private fun checkOpen() { if (permanentlyAborted) throw CloudCancelled() }
 
     override fun get(
         url: String,
@@ -110,7 +125,11 @@ class HttpUrlTransport : CloudTransport {
     ): CloudHttp = execute("POST", url, headers, body, connectTimeoutMs, readTimeoutMs, streaming = true)
 
     override fun abort() {
-        runCatching { active?.disconnect() }
+        val current = synchronized(lock) {
+            if (privateScreen) permanentlyAborted = true
+            active
+        }
+        runCatching { current?.disconnect() }
     }
 
     private fun execute(
@@ -122,39 +141,65 @@ class HttpUrlTransport : CloudTransport {
         readTimeoutMs: Int,
         streaming: Boolean,
     ): CloudHttp {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        checkOpen()
+        val target = URL(url)
+        if (privateScreen && (target.protocol != "https" || target.userInfo != null)) {
+            throw CloudConfigException("Для передачи экрана нужен HTTPS без учётных данных в адресе")
+        }
+        val connection = connect(target).apply {
             requestMethod = method
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
-            instanceFollowRedirects = true
+            instanceFollowRedirects = !privateScreen
             useCaches = false
             for ((name, value) in headers) setRequestProperty(name, value)
         }
-        active = connection
+        var transferred = false
+        fun release() {
+            synchronized(lock) { if (active === connection) active = null }
+            runCatching { connection.disconnect() }
+        }
         try {
+            synchronized(lock) { checkOpen(); active = connection }
             if (body != null) {
+                val bytes = body.toByteArray(Charsets.UTF_8)
                 connection.doOutput = true
-                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (privateScreen) connection.setFixedLengthStreamingMode(bytes.size)
+                checkOpen()
+                connection.outputStream.use { output -> checkOpen(); output.write(bytes) }
             }
+            checkOpen()
             val code = connection.responseCode
+            checkOpen()
             if (code in 200..299) {
                 val input = connection.inputStream
-                if (streaming) return CloudHttp(code, stream = input)
-                val text = input.use { it.readBytes().toString(Charsets.UTF_8) }
-                connection.disconnect()
-                active = null
-                return CloudHttp(code, text)
+                if (streaming) {
+                    val owned = object : FilterInputStream(input) {
+                        private var total = 0L
+                        private fun count(n: Int) {
+                            if (n > 0) total += n
+                            if (privateScreen && total > 1024 * 1024) throw IOException("Слишком большой ответ API")
+                        }
+                        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+                        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also(::count)
+                        override fun close() { try { super.close() } finally { release() } }
+                    }
+                    transferred = true
+                    return CloudHttp(code, stream = owned)
+                }
+                return CloudHttp(code, input.use { it.readBytes().toString(Charsets.UTF_8) })
             }
-            val error = (connection.errorStream ?: connection.inputStream)
-                ?.use { it.readBytes().toString(Charsets.UTF_8) }
-                .orEmpty()
-            connection.disconnect()
-            active = null
+            val error = connection.errorStream?.use {
+                if (!privateScreen) it.readBytes().toString(Charsets.UTF_8)
+                else it.bufferedReader(Charsets.UTF_8).use { reader ->
+                    val buffer = CharArray(4096)
+                    val n = reader.read(buffer)
+                    if (n > 0) String(buffer, 0, n) else ""
+                }
+            }.orEmpty()
             return CloudHttp(code, error)
-        } catch (t: IOException) {
-            connection.disconnect()
-            active = null
-            throw t
+        } finally {
+            if (!transferred) release()
         }
     }
 }
@@ -168,11 +213,17 @@ class HttpUrlTransport : CloudTransport {
  * returned so the caller can persist it.
  */
 class CloudClient(
-    private val transport: CloudTransport = HttpUrlTransport(),
+    transport: CloudTransport? = null,
     private val logger: (String) -> Unit = {},
+    private val privateScreen: Boolean = false,
 ) {
+    private val transport: CloudTransport = transport ?: HttpUrlTransport(privateScreen = privateScreen)
+    @Volatile private var aborted = false
 
     companion object {
+        /** Allocate a new, exclusively owned client for each private observation call. */
+        fun privateScreenClient(): CloudClient = CloudClient(HttpUrlTransport(privateScreen = true), privateScreen = true)
+
         private const val THINK_OPEN = "<think>"
         private const val THINK_CLOSE = "</think>"
         private const val CONNECT_TIMEOUT_MS = 15_000
@@ -181,7 +232,10 @@ class CloudClient(
         private const val MAX_ATTEMPTS = 3
     }
 
-    fun abort() = transport.abort()
+    fun abort() {
+        if (privateScreen) aborted = true
+        transport.abort()
+    }
 
     suspend fun listModels(baseUrl: String, apiKey: String): CloudModelsResult =
         withContext(Dispatchers.IO) {
@@ -234,7 +288,39 @@ class CloudClient(
         onDelta: (String) -> Unit = {},
         isCancelled: () -> Boolean = { false },
     ): CloudChatResult = withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine { cont ->
+            // Only an exclusively owned transport may be aborted by this job.
+            if (privateScreen) cont.invokeOnCancellation { abort() }
+            val stopped = { aborted || !cont.isActive || isCancelled() }
+            try {
+                val answer = chatBlocking(request, onDelta, stopped)
+                if (stopped()) throw CloudCancelled()
+                cont.resume(answer)
+            } catch (error: Exception) {
+                val safe = when {
+                    stopped() -> CloudCancelled()
+                    !privateScreen || error is CloudCancelled || error is CancellationException -> error
+                    error is CloudException -> CloudException(
+                        if (error.httpCode > 0) "Ошибка API (HTTP ${error.httpCode})" else "Ошибка ответа API",
+                        error.httpCode, imageRejected = rejectsImage(error.httpCode, error.body),
+                    )
+                    else -> CloudException("Не удалось отправить защищённый запрос")
+                }
+                cont.resumeWithException(safe)
+            }
+        }
+    }
+
+    private fun chatBlocking(
+        request: CloudChatRequest,
+        onDelta: (String) -> Unit,
+        isCancelled: () -> Boolean,
+    ): CloudChatResult {
+        if (isCancelled()) throw CloudCancelled()
         val base = CloudWire.normalizeBaseUrl(request.baseUrl)
+        if (privateScreen && !CloudWire.allowsPrivateScreen(base)) {
+            throw CloudException("Для передачи экрана нужен HTTPS без учётных данных в адресе")
+        }
         val endpoint = CloudWire.chatEndpoint(base)
         var compat = request.compat
         var downgraded = false
@@ -269,8 +355,12 @@ class CloudClient(
                 if (isCancelled()) throw CloudCancelled()
                 throw CloudException("Нет связи с провайдером: ${t.message ?: "ошибка сети"}", 0, "")
             }
+            if (isCancelled()) {
+                runCatching { response.stream?.close() }
+                throw CloudCancelled()
+            }
             if (response.code in 200..299) {
-                val accumulator = Accumulator(onDelta)
+                val accumulator = Accumulator { chunk -> if (isCancelled()) throw CloudCancelled() else onDelta(chunk) }
                 try {
                     consume(response, compat, accumulator, isCancelled)
                 } catch (t: IOException) {
@@ -283,18 +373,22 @@ class CloudClient(
                         "",
                     )
                 }
-                return@withContext CloudChatResult(
+                if (isCancelled()) throw CloudCancelled()
+                return CloudChatResult(
                     text = accumulator.finish(),
                     promptTokens = accumulator.promptTokens,
                     completionTokens = accumulator.tokenCount,
                     compat = compat,
                     downgraded = downgraded,
+                    nativeToolMarkers = accumulator.nativeToolMarkers,
                 )
             }
 
             val errorBody = response.body
             val sent = CloudWire.optionalParams(body)
-            val rejected = CloudWire.unsupportedParams(errorBody, sent)
+            // Never replay private observations on generic failures, rate limits, redirects or authentication errors.
+            val negotiable = response.code == 400 || response.code == 422
+            val rejected = if (negotiable) CloudWire.unsupportedParams(errorBody, sent) else emptySet()
             if (rejected.isNotEmpty() && attempt < MAX_ATTEMPTS - 1) {
                 val next = CloudWire.downgrade(compat, rejected)
                 if (next != compat) {
@@ -304,7 +398,7 @@ class CloudClient(
                     continue
                 }
             }
-            if (compat.stream && attempt < MAX_ATTEMPTS - 1 &&
+            if (negotiable && compat.stream && attempt < MAX_ATTEMPTS - 1 &&
                 CloudWire.looksLikeStreamProblem(errorBody) &&
                 rejected.isEmpty()
             ) {
@@ -320,6 +414,34 @@ class CloudClient(
             )
         }
         throw CloudException("Не удалось подобрать параметры запроса", 0, "")
+    }
+
+    /** A 200 alone is not proof: some compatible proxies silently discard image parts. */
+    suspend fun probeVision(baseUrl: String, apiKey: String, model: String, compat: CloudCompat): VisionProbeResult {
+        currentCoroutineContext().ensureActive()
+        val challenge = VisionChallenge.create()
+        val observation = CloudWire.imageObservation(challenge.prompt, "image/png", challenge.png)
+        val request = CloudChatRequest(baseUrl, apiKey, model, JSONArray().put(observation),
+            temperature = 0f, topP = 1f, topK = 0, maxTokens = 64, compat = compat)
+        return try {
+            val answer = chat(request).text
+            currentCoroutineContext().ensureActive()
+            if (aborted) throw CloudCancelled()
+            if (challenge.matches(com.llamaport.app.splitThinking(answer).answer)) {
+                VisionProbeResult(VisionSupport.Supported, "модель распознала тестовое изображение")
+            } else VisionProbeResult(VisionSupport.Unknown, "не удалось подтвердить распознавание изображения")
+        } catch (e: CloudException) {
+            if (e.imageRejected || rejectsImage(e.httpCode, e.body)) {
+                VisionProbeResult(VisionSupport.Unsupported, "API явно отклонил изображения для этой модели")
+            } else VisionProbeResult(VisionSupport.Unknown,
+                if (e.httpCode > 0) "проверка не завершена (HTTP ${e.httpCode})" else "проверка не завершена")
+        }
+    }
+
+    private fun rejectsImage(code: Int, body: String): Boolean {
+        if (code !in setOf(400, 415, 422)) return false
+        val detail = (CloudWire.providerError(body) ?: body).lowercase(java.util.Locale.ROOT)
+        return Regex("(?:does not support|doesn't support|cannot accept|cannot process) (?:image|vision|multimodal)|(?:image inputs?|images?|image_url|vision|multimodal) (?:is |are )?(?:not supported|unsupported|not allowed)|only supports? text|text[- ]only model").containsMatchIn(detail)
     }
 
     /**
@@ -362,7 +484,10 @@ class CloudClient(
             compat = profile,
         )
 
-        val plain = runCatching { chat(request(initial)) }
+        suspend fun attempt(request: CloudChatRequest): Result<CloudChatResult> = try {
+            Result.success(chat(request))
+        } catch (e: CloudCancelled) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+        val plain = attempt(request(initial))
         if (plain.isSuccess) {
             checked = plain.getOrThrow().compat
             rows += CloudProbeRow("Модель и сообщения", true, "ответ получен")
@@ -393,10 +518,11 @@ class CloudClient(
         }
 
         val streamRequest = request(checked.copy(stream = true))
-        val streamed = runCatching { chat(streamRequest) }
+        val streamed = attempt(streamRequest)
         if (streamed.isSuccess) {
             checked = streamed.getOrThrow().compat
-            rows += CloudProbeRow("Потоковый ответ", true, "stream работает")
+            rows += CloudProbeRow("Потоковый ответ", checked.stream,
+                if (checked.stream) "stream работает" else "ответ получен без потока")
             if (plain.isFailure) {
                 rows += CloudProbeRow(
                     "Модель и сообщения",
@@ -577,22 +703,22 @@ class CloudClient(
                 reasoningOpen = false
                 text.append(THINK_CLOSE)
             }
-            for ((index, name) in nativeNames) {
-                if (name.isBlank()) continue
-                val raw = nativeCalls[index]?.toString().orEmpty().trim()
-                val args = when {
-                    raw.isEmpty() -> "{}"
-                    raw.startsWith("{") || raw.startsWith("[") -> raw
-                    else -> raw
+            if (nativeCalls.isNotEmpty()) {
+                val markers = nativeCalls.entries.joinToString("\n") { (index, args) ->
+                    val name = JSONObject.quote(nativeNames[index].orEmpty())
+                    val arguments = args.toString().trim().ifEmpty { "{}" }
+                    "<tool_call>{\"name\":$name,\"arguments\":$arguments}</tool_call>"
                 }
+                nativeToolMarkers = markers
                 if (text.isNotEmpty() && !text.endsWith("\n")) text.append('\n')
-                text.append("<tool_call>{\"name\":\"").append(name).append("\",\"arguments\":")
-                text.append(args)
-                text.append("}</tool_call>")
-                contentDeltas++
+                text.append(markers)
+                contentDeltas += nativeCalls.size
             }
             return text.toString()
         }
+
+        var nativeToolMarkers: String? = null
+            private set
 
         private fun emit(chunk: String) {
             text.append(chunk)
