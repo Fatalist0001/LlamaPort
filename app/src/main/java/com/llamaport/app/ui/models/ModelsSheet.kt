@@ -70,7 +70,6 @@ import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.SilverPulseOverlay
 import com.llamaport.app.ui.components.StateDot
 import com.llamaport.app.ui.glass.LiquidDialog
-import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.AnimatedNumber
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
@@ -210,16 +209,17 @@ internal fun ModelsSheet(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
-                    .liquidSpecularCard(
-                        shape = PillShape,
-                        containerColor = palette.card,
-                        borderAccent = if (localExpanded || (state.activeCloud == null && state.modelLoaded)) {
-                            palette.silver.copy(alpha = 0.34f)
-                        } else {
-                            null
-                        },
-                    )
                     .clip(PillShape)
+                    .background(palette.card)
+                    .border(
+                        1.dp,
+                        if (localExpanded || (state.activeCloud == null && state.modelLoaded)) {
+                            palette.silver.copy(alpha = 0.28f)
+                        } else {
+                            palette.hairline
+                        },
+                        PillShape,
+                    )
                     .pressable(onClick = { localExpanded = !localExpanded })
                     .padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -306,11 +306,9 @@ internal fun ModelsSheet(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .liquidSpecularCard(
-                                shape = MaterialTheme.shapes.medium,
-                                containerColor = palette.card,
-                            )
                             .clip(MaterialTheme.shapes.medium)
+                            .background(palette.card)
+                            .border(1.dp, palette.hairline, MaterialTheme.shapes.medium)
                             .padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -515,12 +513,9 @@ private fun ModelCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .liquidSpecularCard(
-                shape = PillShape,
-                containerColor = background,
-                borderAccent = if (active || loading) border else null,
-            )
             .clip(PillShape)
+            .background(background)
+            .border(1.dp, border, PillShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = ripple(),
@@ -702,11 +697,9 @@ private fun ProjectorRow(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .heightIn(min = 52.dp)
-            .liquidSpecularCard(
-                shape = PillShape,
-                containerColor = palette.card,
-            )
             .clip(PillShape)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, PillShape)
             .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -763,11 +756,9 @@ private fun RamPanel(
     Column(
         Modifier
             .fillMaxWidth()
-            .liquidSpecularCard(
-                shape = PanelShape,
-                containerColor = palette.card,
-            )
             .clip(PanelShape)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, PanelShape)
             .padding(horizontal = 14.dp, vertical = 13.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

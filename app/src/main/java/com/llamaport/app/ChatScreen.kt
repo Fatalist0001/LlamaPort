@@ -112,6 +112,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.cloud.CloudProviderDraft
+import com.llamaport.app.ui.chat.JumpToLatestButton
 import com.llamaport.app.ui.chat.MessageList
 import com.llamaport.app.ui.chat.decodeSampledBitmap
 import com.llamaport.app.ui.glass.LiquidBottomSheet
@@ -119,7 +120,7 @@ import com.llamaport.app.ui.glass.LiquidDialog
 import com.llamaport.app.ui.glass.LocalGlassSettings
 import com.llamaport.app.ui.glass.ProvideLiquidBackdrop
 import com.llamaport.app.ui.glass.liquidGlass
-import com.llamaport.app.ui.glass.liquidSpecularCard
+import com.llamaport.app.ui.glass.rememberLiquidPressState
 import com.llamaport.app.ui.models.ModelsSheet
 import com.llamaport.app.ui.models.ProviderEditorPage
 import com.llamaport.app.ui.robot.RobotDemoDialog
@@ -323,8 +324,10 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     val topPaddingDp = with(density) { topOverlayHeightPx.toDp() }
     val bottomPaddingDp = (if (showInputBar) with(density) { bottomBarHeightPx.toDp() } else 0.dp) +
         maxOf(navBottomDp, imeBottomDp)
+    val autoFollow = remember { mutableStateOf(true) }
+    var jumpTrigger by remember { mutableIntStateOf(0) }
 
-    ProvideLiquidBackdrop { backdropModifier, dialogOverlay ->
+    ProvideLiquidBackdrop(useFullScreenBlur = state.messages.isEmpty()) { backdropModifier, dialogOverlay ->
         Box(Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
@@ -379,25 +382,11 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                 },
             ) {
                 Box(Modifier.fillMaxSize()) {
-                    // Layer 0 (recorded into shared backdropLayer): background + edge-to-edge content
-                    // scrolling underneath the floating Liquid Glass bars.
+                    // Layer 0 (recorded into shared backdropLayer): textured background, plus
+                    // solid scrolling messages when a conversation is active.
                     Box(Modifier.fillMaxSize().then(backdropModifier)) {
                         ObsidianBackground(Modifier.fillMaxSize()) {
-                            if (state.messages.isEmpty()) {
-                                HomeEmptyState(
-                                    state = state,
-                                    shakeTick = emptyShakeTick,
-                                    robotEvents = robotEvents,
-                                    onChooseModel = onOpenModels,
-                                    onSuggestion = { suggestion ->
-                                        robotEvents.emit(RobotEvent.UserTyping)
-                                        viewModel.onInputChange(suggestion)
-                                    },
-                                    onOpenRobotDemo = openRobotDemo,
-                                    topPadding = topPaddingDp,
-                                    bottomPadding = bottomPaddingDp,
-                                )
-                            } else {
+                            if (state.messages.isNotEmpty()) {
                                 MessageList(
                                     messages = state.messages,
                                     live = viewModel.live,
@@ -410,9 +399,41 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                                     onOpenSandbox = openSandboxAt,
                                     topPadding = topPaddingDp,
                                     bottomPadding = bottomPaddingDp,
+                                    autoFollow = autoFollow,
+                                    jumpTrigger = jumpTrigger,
                                 )
                             }
                         }
+                    }
+
+                    // On an empty chat, HomeEmptyState sits above the recorded ObsidianBackground
+                    // so its CTA button and QuickActionCards refract the background waves cleanly.
+                    if (state.messages.isEmpty()) {
+                        HomeEmptyState(
+                            state = state,
+                            shakeTick = emptyShakeTick,
+                            robotEvents = robotEvents,
+                            onChooseModel = onOpenModels,
+                            onSuggestion = { suggestion ->
+                                robotEvents.emit(RobotEvent.UserTyping)
+                                viewModel.onInputChange(suggestion)
+                            },
+                            onOpenRobotDemo = openRobotDemo,
+                            topPadding = topPaddingDp,
+                            bottomPadding = bottomPaddingDp,
+                        )
+                    } else {
+                        JumpToLatestButton(
+                            autoFollow = autoFollow,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 14.dp, bottom = bottomPaddingDp + 12.dp),
+                            onClick = {
+                                autoFollow.value = true
+                                robotEvents.emit(RobotEvent.ScrollFinished)
+                                jumpTrigger++
+                            },
+                        )
                     }
 
                     // Layer 1 (floating above backdropLayer): TopBar, status pill, progress, service alert.
@@ -490,12 +511,9 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                                     Modifier
                                         .heightIn(min = 38.dp)
                                         .graphicsLayer { alpha = if (reloadEnabled) 1f else 0.4f }
-                                        .liquidSpecularCard(
-                                            shape = PillShape,
-                                            containerColor = palette.nested,
-                                            borderAccent = palette.silver.copy(alpha = 0.35f),
-                                        )
                                         .clip(PillShape)
+                                        .background(palette.nested)
+                                        .border(1.dp, palette.silver.copy(alpha = 0.35f), PillShape)
                                         .pressable(enabled = reloadEnabled, onClick = viewModel::reloadModel)
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
@@ -839,7 +857,6 @@ private fun StatusStrip(state: UiState, onFreeMemory: () -> Unit) {
                         Modifier
                             .liquidGlass(
                                 shape = PillShape,
-                                blurScale = 0.85f,
                                 fallbackColor = palette.card,
                             )
                             .clip(PillShape)
@@ -914,7 +931,6 @@ private fun PendingAttachmentChip(attachment: Attachment, onRemove: () -> Unit) 
         Modifier
             .liquidGlass(
                 shape = PillShape,
-                blurScale = 0.75f,
                 fallbackColor = palette.card,
             )
             .clip(PillShape)
@@ -1178,21 +1194,29 @@ private fun SendStopButton(
     val interactive = generating || enabled
     val shape = CircleShape
     val glassEnabled = LocalGlassSettings.current.enabled
+    val pressState = rememberLiquidPressState()
     val glassTint = when {
-        generating -> palette.nested.copy(alpha = 0.82f)
-        enabled -> palette.silver.copy(alpha = if (glassEnabled) 0.90f else 1f)
-        else -> palette.elevated.copy(alpha = 0.55f)
+        generating -> palette.error.copy(alpha = 0.22f)
+        enabled -> palette.silver.copy(alpha = if (glassEnabled) 0.28f else 1f)
+        else -> palette.elevated.copy(alpha = 0.18f)
+    }
+    val iconTint = when {
+        generating -> palette.error
+        glassEnabled -> palette.textPrimary
+        else -> foreground
     }
     Box(
         Modifier
             .size(48.dp)
             .graphicsLayer { alpha = if (interactive) 1f else 0.4f }
-            .liquidSpecularCard(
+            .liquidGlass(
                 shape = shape,
-                containerColor = glassTint,
+                tintColor = glassTint,
+                pressState = pressState,
+                fallbackColor = background,
             )
             .clip(shape)
-            .pressable(enabled = interactive) {
+            .clickable(enabled = interactive) {
                 if (generating) onStop() else onSend()
             },
         contentAlignment = Alignment.Center,
@@ -1221,7 +1245,7 @@ private fun SendStopButton(
             Icon(
                 imageVector = if (isGenerating) AppIcons.Stop else Icons.AutoMirrored.Filled.Send,
                 contentDescription = if (isGenerating) "Остановить" else "Отправить",
-                tint = foreground,
+                tint = iconTint,
                 modifier = Modifier.size(if (isGenerating) 17.dp else 21.dp),
             )
         }
@@ -1258,16 +1282,14 @@ internal fun SessionRow(
 
     val rowShape = MaterialTheme.shapes.medium
     Box(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidSpecularCard(
-                        shape = rowShape,
-                        containerColor = background,
-                        borderAccent = if (active) borderColor else null,
-                    )
-                    .clip(rowShape)
-                    .clickable(enabled = enabled, onClick = onSelect),
+            androidx.compose.material3.Surface(
+                onClick = onSelect,
+                enabled = enabled,
+                shape = rowShape,
+                color = background,
+                contentColor = palette.textPrimary,
+                border = BorderStroke(1.dp, borderColor),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     Modifier.padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),

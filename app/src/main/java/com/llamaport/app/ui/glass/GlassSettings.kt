@@ -1,33 +1,28 @@
 package com.llamaport.app.ui.glass
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlin.math.abs
 import kotlin.math.pow
 
 /**
- * Temporary testing presets for Liquid Glass material clarity:
- * - [Frosted] matches Apple's readability-first Regular material.
- * - [Balanced] is the default middle ground.
- * - [Crystal] matches high-transparency Clear material with pronounced refraction.
- * - [Custom] is selected when fine-grained optical sliders are modified manually.
+ * Testing presets for Kyant0-style Liquid Glass clarity:
+ * - [Frosted] gives stronger blur and body tint for maximum legibility.
+ * - [Balanced] gives the signature iOS 26 / Kyant0 liquid meniscus with light diffusion.
+ * - [Crystal] is water-clear (`blur = 0 dp`) with pronounced convex lens refraction & dispersion.
+ * - [Custom] is selected when fine optical sliders are adjusted manually.
  */
 enum class GlassPreset(val label: String, val clarity: Float) {
-    Frosted("Матовое", 0.15f),
-    Balanced("Баланс", 0.55f),
+    Frosted("Матовое", 0.20f),
+    Balanced("Баланс", 0.65f),
     Crystal("Хрусталь", 0.95f),
-    Custom("Своё", 0.55f),
+    Custom("Своё", 0.65f),
 }
 
 /**
- * Runtime Liquid Glass tuning parameters derived from QWEA0/Liquid-Glass-Android
- * (AGSL lens pipeline: blur, SDF bevel, inverse-power refraction, dispersion,
- * dual-lobe 30°/210° specular highlight and optional gravity-sensor light source).
- *
- * Kept separate from LLM [com.llamaport.app.Settings] and [com.llamaport.app.UiState]
- * so adjusting clarity or highlight never invalidates prompt caches or chat lists.
+ * Liquid Glass optical parameters based on Kyant0/AndroidLiquidGlass (`backdrop`)
+ * and tuned via the in-app testing panel.
  */
 @Immutable
 data class GlassSettings(
@@ -35,14 +30,14 @@ data class GlassSettings(
     val preset: GlassPreset = GlassPreset.Balanced,
     val clarity: Float = GlassPreset.Balanced.clarity,
     val blurRadiusDp: Float = clarityToBlurDp(GlassPreset.Balanced.clarity),
-    val refractionPx: Float = clarityToRefractionPx(GlassPreset.Balanced.clarity),
-    val bevelDp: Float = 14f,
-    val falloff: Float = 2.0f,
-    val dispersion: Float = 0.08f,
+    val refractionHeightDp: Float = clarityToRefractionHeightDp(GlassPreset.Balanced.clarity),
+    val refractionAmountDp: Float = clarityToRefractionAmountDp(GlassPreset.Balanced.clarity),
+    val depthEffect: Float = clarityToDepthEffect(GlassPreset.Balanced.clarity),
+    val dispersion: Float = clarityToDispersion(GlassPreset.Balanced.clarity),
     val tintAlpha: Float = clarityToTintAlpha(GlassPreset.Balanced.clarity),
     val specularStrength: Float = 1.0f,
-    val rimGlowDp: Float = 6f,
-    val adaptiveTint: Boolean = true,
+    val highlightFalloff: Float = 1.0f,
+    val interactiveHighlight: Boolean = true,
     val sensorHighlight: Boolean = false,
 ) {
     companion object {
@@ -60,20 +55,11 @@ data class GlassSettings(
                 preset = preset,
                 clarity = c,
                 blurRadiusDp = clarityToBlurDp(c),
-                refractionPx = clarityToRefractionPx(c),
+                refractionHeightDp = clarityToRefractionHeightDp(c),
+                refractionAmountDp = clarityToRefractionAmountDp(c),
+                depthEffect = clarityToDepthEffect(c),
+                dispersion = clarityToDispersion(c),
                 tintAlpha = clarityToTintAlpha(c),
-                bevelDp = when (preset) {
-                    GlassPreset.Frosted -> 12f
-                    GlassPreset.Balanced -> 14f
-                    GlassPreset.Crystal -> 18f
-                    GlassPreset.Custom -> current.bevelDp
-                },
-                dispersion = when (preset) {
-                    GlassPreset.Frosted -> 0.04f
-                    GlassPreset.Balanced -> 0.08f
-                    GlassPreset.Crystal -> 0.14f
-                    GlassPreset.Custom -> current.dispersion
-                },
             )
         }
 
@@ -89,118 +75,98 @@ data class GlassSettings(
                 preset = matchedPreset,
                 clarity = c,
                 blurRadiusDp = clarityToBlurDp(c),
-                refractionPx = clarityToRefractionPx(c),
+                refractionHeightDp = clarityToRefractionHeightDp(c),
+                refractionAmountDp = clarityToRefractionAmountDp(c),
+                depthEffect = clarityToDepthEffect(c),
+                dispersion = clarityToDispersion(c),
                 tintAlpha = clarityToTintAlpha(c),
             )
         }
 
-        /**
-         * Maps clarity [0..1] to backdrop blur radius in dp:
-         * 0.0 -> 18 dp (frosted), 0.55 -> ~6.1 dp (balanced), >=0.95 -> <=0.5 dp (crystal).
-         */
+        /** Maps clarity [0..1] to subtle blur: 0 -> 14dp, 0.20 -> 9.8dp, 0.65 -> 2.6dp, >=0.92 -> 0dp. */
         fun clarityToBlurDp(clarity: Float): Float {
             val c = clarity.coerceIn(0f, 1f)
-            return (18f * (1f - c).pow(1.35f)).coerceIn(0f, 28f)
+            if (c >= 0.92f) return 0f
+            return (14f * (1f - c).pow(1.6f)).coerceIn(0f, 18f)
         }
 
-        /**
-         * Maps clarity [0..1] to glass body tint alpha:
-         * 0.0 -> 0.44, 0.55 -> 0.22, 1.0 -> 0.04.
-         */
+        /** Maps clarity [0..1] to meniscus bevel width in dp. */
+        fun clarityToRefractionHeightDp(clarity: Float): Float {
+            val c = clarity.coerceIn(0f, 1f)
+            return (8f + 7f * c).coerceIn(4f, 28f)
+        }
+
+        /** Maps clarity [0..1] to inward refraction displacement in dp. */
+        fun clarityToRefractionAmountDp(clarity: Float): Float {
+            val c = clarity.coerceIn(0f, 1f)
+            return (14f + 16f * c).coerceIn(0f, 40f)
+        }
+
+        /** Maps clarity [0..1] to radial 3D lens curvature. */
+        fun clarityToDepthEffect(clarity: Float): Float {
+            val c = clarity.coerceIn(0f, 1f)
+            return (0.15f + 0.25f * c).coerceIn(0f, 1f)
+        }
+
+        /** Maps clarity [0..1] to chromatic dispersion strength. */
+        fun clarityToDispersion(clarity: Float): Float {
+            val c = clarity.coerceIn(0f, 1f)
+            return if (c <= 0.40f) 0f else ((c - 0.40f) / 0.60f * 0.85f).coerceIn(0f, 1f)
+        }
+
+        /** Maps clarity [0..1] to glass surface tint alpha. */
         fun clarityToTintAlpha(clarity: Float): Float {
             val c = clarity.coerceIn(0f, 1f)
-            return (0.04f + 0.40f * (1f - c)).coerceIn(0.02f, 0.65f)
-        }
-
-        /**
-         * Maps clarity [0..1] to edge refraction displacement in px:
-         * clearer glass lets more edge lens compression show through.
-         */
-        fun clarityToRefractionPx(clarity: Float): Float {
-            val c = clarity.coerceIn(0f, 1f)
-            return (24f + 64f * c).coerceIn(0f, 140f)
-        }
-
-        /**
-         * Subtle Clear-mode dimming so light foreground remains legible over bright content
-         * when blur is near zero.
-         */
-        fun clarityToDimAmount(clarity: Float, isDark: Boolean): Float {
-            val c = clarity.coerceIn(0f, 1f)
-            if (c <= 0.55f) return 0f
-            val t = ((c - 0.55f) / 0.45f).coerceIn(0f, 1f)
-            return if (isDark) 0.12f * t else 0.03f * t
+            return (0.03f + 0.36f * (1f - c).pow(1.2f)).coerceIn(0.02f, 0.55f)
         }
     }
 }
 
 val LocalGlassSettings = staticCompositionLocalOf { GlassSettings.Default }
 
-internal object GlassSettingsCodec {
-    private const val KEY_ENABLED = "enabled"
-    private const val KEY_PRESET = "preset"
-    private const val KEY_CLARITY = "clarity"
-    private const val KEY_BLUR_DP = "blur_dp"
-    private const val KEY_REFRACT_PX = "refract_px"
-    private const val KEY_BEVEL_DP = "bevel_dp"
-    private const val KEY_FALLOFF = "falloff"
-    private const val KEY_DISPERSION = "dispersion"
-    private const val KEY_TINT_ALPHA = "tint_alpha"
-    private const val KEY_SPECULAR = "specular"
-    private const val KEY_RIM_GLOW_DP = "rim_glow_dp"
-    private const val KEY_ADAPTIVE_TINT = "adaptive_tint"
-    private const val KEY_SENSOR_HIGHLIGHT = "sensor_highlight"
-
-    fun read(prefs: SharedPreferences): GlassSettings {
-        val d = GlassSettings.Default
-        val presetName = prefs.getString(KEY_PRESET, d.preset.name) ?: d.preset.name
-        val preset = GlassPreset.entries.firstOrNull { it.name == presetName } ?: d.preset
-        val clarity = prefs.getFloat(KEY_CLARITY, d.clarity).coerceIn(0f, 1f)
-        return GlassSettings(
-            enabled = prefs.getBoolean(KEY_ENABLED, d.enabled),
-            preset = preset,
-            clarity = clarity,
-            blurRadiusDp = prefs.getFloat(KEY_BLUR_DP, d.blurRadiusDp).coerceIn(0f, 28f),
-            refractionPx = prefs.getFloat(KEY_REFRACT_PX, d.refractionPx).coerceIn(0f, 140f),
-            bevelDp = prefs.getFloat(KEY_BEVEL_DP, d.bevelDp).coerceIn(4f, 48f),
-            falloff = prefs.getFloat(KEY_FALLOFF, d.falloff).coerceIn(0f, 4f),
-            dispersion = prefs.getFloat(KEY_DISPERSION, d.dispersion).coerceIn(0f, 0.35f),
-            tintAlpha = prefs.getFloat(KEY_TINT_ALPHA, d.tintAlpha).coerceIn(0.02f, 0.65f),
-            specularStrength = prefs.getFloat(KEY_SPECULAR, d.specularStrength).coerceIn(0f, 2f),
-            rimGlowDp = prefs.getFloat(KEY_RIM_GLOW_DP, d.rimGlowDp).coerceIn(0f, 14f),
-            adaptiveTint = prefs.getBoolean(KEY_ADAPTIVE_TINT, d.adaptiveTint),
-            sensorHighlight = prefs.getBoolean(KEY_SENSOR_HIGHLIGHT, d.sensorHighlight),
-        )
-    }
-
-    fun write(prefs: SharedPreferences, settings: GlassSettings) {
-        prefs.edit()
-            .putBoolean(KEY_ENABLED, settings.enabled)
-            .putString(KEY_PRESET, settings.preset.name)
-            .putFloat(KEY_CLARITY, settings.clarity)
-            .putFloat(KEY_BLUR_DP, settings.blurRadiusDp)
-            .putFloat(KEY_REFRACT_PX, settings.refractionPx)
-            .putFloat(KEY_BEVEL_DP, settings.bevelDp)
-            .putFloat(KEY_FALLOFF, settings.falloff)
-            .putFloat(KEY_DISPERSION, settings.dispersion)
-            .putFloat(KEY_TINT_ALPHA, settings.tintAlpha)
-            .putFloat(KEY_SPECULAR, settings.specularStrength)
-            .putFloat(KEY_RIM_GLOW_DP, settings.rimGlowDp)
-            .putBoolean(KEY_ADAPTIVE_TINT, settings.adaptiveTint)
-            .putBoolean(KEY_SENSOR_HIGHLIGHT, settings.sensorHighlight)
-            .apply()
-    }
-}
-
 class GlassSettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(
-        "llamaport_glass_prefs",
+        "llamaport_glass_prefs_v2",
         Context.MODE_PRIVATE,
     )
 
-    fun load(): GlassSettings = GlassSettingsCodec.read(prefs)
+    fun load(): GlassSettings {
+        val d = GlassSettings.Default
+        val presetName = prefs.getString("preset", d.preset.name) ?: d.preset.name
+        val preset = GlassPreset.entries.firstOrNull { it.name == presetName } ?: d.preset
+        val clarity = prefs.getFloat("clarity", d.clarity).coerceIn(0f, 1f)
+        return GlassSettings(
+            enabled = prefs.getBoolean("enabled", d.enabled),
+            preset = preset,
+            clarity = clarity,
+            blurRadiusDp = prefs.getFloat("blur_dp", d.blurRadiusDp).coerceIn(0f, 18f),
+            refractionHeightDp = prefs.getFloat("refract_h_dp", d.refractionHeightDp).coerceIn(2f, 28f),
+            refractionAmountDp = prefs.getFloat("refract_a_dp", d.refractionAmountDp).coerceIn(0f, 40f),
+            depthEffect = prefs.getFloat("depth_effect", d.depthEffect).coerceIn(0f, 1f),
+            dispersion = prefs.getFloat("dispersion", d.dispersion).coerceIn(0f, 1f),
+            tintAlpha = prefs.getFloat("tint_alpha", d.tintAlpha).coerceIn(0.02f, 0.55f),
+            specularStrength = prefs.getFloat("specular", d.specularStrength).coerceIn(0f, 2f),
+            highlightFalloff = prefs.getFloat("highlight_falloff", d.highlightFalloff).coerceIn(0.3f, 3f),
+            interactiveHighlight = prefs.getBoolean("interactive_hl", d.interactiveHighlight),
+            sensorHighlight = prefs.getBoolean("sensor_hl", d.sensorHighlight),
+        )
+    }
 
     fun save(settings: GlassSettings) {
-        GlassSettingsCodec.write(prefs, settings)
+        prefs.edit()
+            .putBoolean("enabled", settings.enabled)
+            .putString("preset", settings.preset.name)
+            .putFloat("clarity", settings.clarity)
+            .putFloat("blur_dp", settings.blurRadiusDp)
+            .putFloat("refract_h_dp", settings.refractionHeightDp)
+            .putFloat("refract_a_dp", settings.refractionAmountDp)
+            .putFloat("depth_effect", settings.depthEffect)
+            .putFloat("dispersion", settings.dispersion)
+            .putFloat("tint_alpha", settings.tintAlpha)
+            .putFloat("specular", settings.specularStrength)
+            .putFloat("highlight_falloff", settings.highlightFalloff)
+            .putBoolean("interactive_hl", settings.interactiveHighlight)
+            .putBoolean("sensor_hl", settings.sensorHighlight)
+            .apply()
     }
 }

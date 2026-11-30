@@ -21,13 +21,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.sqrt
 
 @Immutable
 data class LightDirection(
     val x: Float = LightSourceController.DEFAULT_X,
     val y: Float = LightSourceController.DEFAULT_Y,
-)
+) {
+    /** Angle in radians for directional edge highlight shaders (defaults to ~30°). */
+    val angleRad: Float get() = atan2(y, x)
+}
 
 /**
  * Gravity-sensor world light source adapted from QWEA0/Liquid-Glass-Android.

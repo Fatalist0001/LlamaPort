@@ -99,7 +99,6 @@ import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.SilverShimmerLine
 import com.llamaport.app.ui.components.StateDot
 import com.llamaport.app.ui.glass.LiquidDialog
-import com.llamaport.app.ui.glass.liquidSpecularCard
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.disclosureEnter
 import com.llamaport.app.ui.motion.disclosureExit
@@ -149,14 +148,10 @@ internal fun MessageList(
     onOpenSandbox: (String?) -> Unit = {},
     topPadding: Dp = 0.dp,
     bottomPadding: Dp = 0.dp,
+    autoFollow: MutableState<Boolean> = remember { mutableStateOf(true) },
+    jumpTrigger: Int = 0,
 ) {
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    // Kept as raw state, never delegated with `by`: reading a delegate in the
-    // composition body would recompose this list (and every visible bubble) on
-    // each scroll start/stop. Effects read `.value`, the jump button observes
-    // it internally so only that button redraws.
-    val autoFollow = remember { mutableStateOf(true) }
     // The message list is captured by long-lived effects (the live-token
     // collector never restarts). Reading a stale snapshot here was the cause of
     // a long chat snapping to a message from the moment the effect started, so
@@ -215,6 +210,12 @@ internal fun MessageList(
         }
     }
 
+    LaunchedEffect(jumpTrigger) {
+        if (jumpTrigger > 0 && messages.isNotEmpty()) {
+            jumpToBottom()
+        }
+    }
+
     LaunchedEffect(bottomPadding) {
         if (autoFollow.value && messages.isNotEmpty()) {
             withFrameNanos { }
@@ -252,52 +253,38 @@ internal fun MessageList(
             }
     }
 
-    val palette = ObsidianTheme.palette
     val lastAssistantId = remember(messages) {
         messages.lastOrNull { it.role == "assistant" }?.id
     }
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = topPadding + 10.dp,
-                bottom = bottomPadding + 12.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(
-                items = messages,
-                key = { it.id },
-                // Helps the lazy list reuse slots between message kinds.
-                contentType = { it.role },
-            ) { message ->
-                MessageBubble(
-                    message = message,
-                    live = live,
-                    showRobot = message.id == lastAssistantId,
-                    robotState = robotState,
-                    loadingModel = loadingModel,
-                    robotEvents = robotEvents,
-                    listState = listState,
-                    onRobotLongPress = onRobotLongPress,
-                    onOpenSandbox = onOpenSandbox,
-                )
-            }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = topPadding + 10.dp,
+            bottom = bottomPadding + 12.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(
+            items = messages,
+            key = { it.id },
+            // Helps the lazy list reuse slots between message kinds.
+            contentType = { it.role },
+        ) { message ->
+            MessageBubble(
+                message = message,
+                live = live,
+                showRobot = message.id == lastAssistantId,
+                robotState = robotState,
+                loadingModel = loadingModel,
+                robotEvents = robotEvents,
+                listState = listState,
+                onRobotLongPress = onRobotLongPress,
+                onOpenSandbox = onOpenSandbox,
+            )
         }
-        JumpToLatestButton(
-            autoFollow = autoFollow,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = bottomPadding + 12.dp),
-            onClick = {
-                autoFollow.value = true
-                robotEvents.emit(RobotEvent.ScrollFinished)
-                scope.launch { jumpToBottom() }
-            },
-        )
     }
 }
 
@@ -306,7 +293,7 @@ internal fun MessageList(
  * its own scope so the list itself never recomposes when the flag flips.
  */
 @Composable
-private fun JumpToLatestButton(
+internal fun JumpToLatestButton(
     autoFollow: MutableState<Boolean>,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -318,12 +305,13 @@ private fun JumpToLatestButton(
         contentDescription = "Вниз",
         onClick = onClick,
         modifier = modifier,
-        container = palette.card.copy(alpha = 0.86f),
+        container = palette.card,
         borderColor = palette.hairlineStrong,
         tint = palette.silver,
         size = 46.dp,
         iconSize = 22.dp,
         shape = CircleShape,
+        liquidGlass = true,
     )
 }
 
@@ -394,11 +382,9 @@ private fun UserBubble(message: ChatMessage) {
             Column(
                 Modifier
                     .widthIn(max = 344.dp)
-                    .liquidSpecularCard(
-                        shape = ChatBubbleShape,
-                        containerColor = palette.nested,
-                    )
                     .clip(ChatBubbleShape)
+                    .background(palette.nested)
+                    .border(1.dp, palette.hairline, ChatBubbleShape)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = ripple(),
@@ -672,11 +658,9 @@ private fun LiveMessageRobot(
     Box(
         Modifier
             .size(45.dp)
-            .liquidSpecularCard(
-                shape = CircleShape,
-                containerColor = palette.card,
-            )
-            .clip(CircleShape),
+            .clip(CircleShape)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         AsciiRobot(
@@ -729,11 +713,9 @@ private fun MessageMetricsButton(metrics: MessageMetrics) {
     Row(
         Modifier
             .heightIn(min = 34.dp)
-            .liquidSpecularCard(
-                shape = PillShape,
-                containerColor = palette.nested.copy(alpha = 0.72f),
-            )
             .clip(PillShape)
+            .background(palette.nested.copy(alpha = 0.65f))
+            .border(1.dp, palette.hairline, PillShape)
             .pressable(hapticsEnabled = false, onClick = { detailsOpen = true })
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -991,11 +973,9 @@ private fun ToolCallBlock(
     Column(
         Modifier
             .fillMaxWidth()
-            .liquidSpecularCard(
-                shape = MaterialTheme.shapes.small,
-                containerColor = palette.card,
-            )
-            .clip(MaterialTheme.shapes.small),
+            .clip(MaterialTheme.shapes.small)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, MaterialTheme.shapes.small),
     ) {
         Row(
             Modifier
@@ -1124,12 +1104,13 @@ private fun ThinkingBlock(thinking: String, streaming: Boolean) {
     Column(
         Modifier
             .fillMaxWidth()
-            .liquidSpecularCard(
-                shape = MaterialTheme.shapes.small,
-                containerColor = palette.card.copy(alpha = 0.68f),
-                borderAccent = if (streaming) palette.silver.copy(alpha = 0.30f) else null,
-            )
-            .clip(MaterialTheme.shapes.small),
+            .clip(MaterialTheme.shapes.small)
+            .background(palette.card.copy(alpha = 0.62f))
+            .border(
+                1.dp,
+                if (streaming) palette.silver.copy(alpha = 0.24f) else palette.hairline,
+                MaterialTheme.shapes.small,
+            ),
     ) {
         Row(
             Modifier

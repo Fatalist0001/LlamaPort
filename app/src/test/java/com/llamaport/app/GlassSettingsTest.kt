@@ -3,8 +3,8 @@ package com.llamaport.app
 import com.llamaport.app.ui.glass.CornerRadiiPx
 import com.llamaport.app.ui.glass.GlassPreset
 import com.llamaport.app.ui.glass.GlassSettings
-import com.llamaport.app.ui.glass.LensUniformKey
-import com.llamaport.app.ui.glass.computeAdaptiveLensGeometry
+import com.llamaport.app.ui.glass.KyantEffectKey
+import com.llamaport.app.ui.glass.computeKyantLensGeometry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -15,41 +15,44 @@ class GlassSettingsTest {
     @Test
     fun clarityCurvesAreMonotonicAndBounded() {
         val frostedBlur = GlassSettings.clarityToBlurDp(0f)
-        val midBlur = GlassSettings.clarityToBlurDp(0.55f)
-        val crystalBlur = GlassSettings.clarityToBlurDp(1f)
+        val midBlur = GlassSettings.clarityToBlurDp(0.65f)
+        val crystalBlur = GlassSettings.clarityToBlurDp(0.95f)
         assertTrue(frostedBlur > midBlur)
         assertTrue(midBlur > crystalBlur)
-        assertEquals(18f, frostedBlur, 0.01f)
+        assertEquals(14f, frostedBlur, 0.01f)
         assertEquals(0f, crystalBlur, 0.01f)
 
         val frostedTint = GlassSettings.clarityToTintAlpha(0f)
-        val midTint = GlassSettings.clarityToTintAlpha(0.55f)
+        val midTint = GlassSettings.clarityToTintAlpha(0.65f)
         val crystalTint = GlassSettings.clarityToTintAlpha(1f)
         assertTrue(frostedTint > midTint)
         assertTrue(midTint > crystalTint)
 
-        val frostedRefr = GlassSettings.clarityToRefractionPx(0f)
-        val midRefr = GlassSettings.clarityToRefractionPx(0.55f)
-        val crystalRefr = GlassSettings.clarityToRefractionPx(1f)
-        assertTrue(crystalRefr > midRefr)
-        assertTrue(midRefr > frostedRefr)
+        val frostedAmount = GlassSettings.clarityToRefractionAmountDp(0f)
+        val midAmount = GlassSettings.clarityToRefractionAmountDp(0.65f)
+        val crystalAmount = GlassSettings.clarityToRefractionAmountDp(1f)
+        assertTrue(crystalAmount > midAmount)
+        assertTrue(midAmount > frostedAmount)
+
+        assertEquals(0f, GlassSettings.clarityToDispersion(0.20f), 0.001f)
+        assertTrue(GlassSettings.clarityToDispersion(0.95f) > GlassSettings.clarityToDispersion(0.65f))
     }
 
     @Test
-    fun presetsPreserveSpecularAndSensorToggles() {
+    fun presetsPreserveHighlightAndSensorToggles() {
         val base = GlassSettings.Default.copy(
             specularStrength = 1.6f,
-            rimGlowDp = 9f,
+            highlightFalloff = 1.5f,
             sensorHighlight = true,
-            adaptiveTint = false,
+            interactiveHighlight = false,
         )
         val crystal = GlassSettings.fromPreset(GlassPreset.Crystal, base)
         assertEquals(GlassPreset.Crystal, crystal.preset)
         assertEquals(1.6f, crystal.specularStrength, 0.001f)
-        assertEquals(9f, crystal.rimGlowDp, 0.001f)
+        assertEquals(1.5f, crystal.highlightFalloff, 0.001f)
         assertEquals(true, crystal.sensorHighlight)
-        assertEquals(false, crystal.adaptiveTint)
-        assertTrue(crystal.blurRadiusDp < 1f)
+        assertEquals(false, crystal.interactiveHighlight)
+        assertEquals(0f, crystal.blurRadiusDp, 0.001f)
     }
 
     @Test
@@ -58,99 +61,77 @@ class GlassSettingsTest {
         assertEquals(1f, clampedHigh.clarity, 0.001f)
         assertEquals(GlassPreset.Custom, clampedHigh.preset)
 
-        val matchedFrosted = GlassSettings.withClarity(0.16f)
+        val matchedFrosted = GlassSettings.withClarity(0.21f)
         assertEquals(GlassPreset.Frosted, matchedFrosted.preset)
 
-        val custom = GlassSettings.withClarity(0.35f)
+        val matchedBalanced = GlassSettings.withClarity(0.65f)
+        assertEquals(GlassPreset.Balanced, matchedBalanced.preset)
+
+        val custom = GlassSettings.withClarity(0.45f)
         assertEquals(GlassPreset.Custom, custom.preset)
     }
 
     @Test
-    fun adaptiveLensGeometryScalesDownSmallControls() {
+    fun kyantLensGeometryScalesDownSmallControls() {
         val density = 3f
-        val smallBtn = computeAdaptiveLensGeometry(
+        val smallBtn = computeKyantLensGeometry(
             widthPx = 42f * density,
             heightPx = 42f * density,
             density = density,
-            bevelDp = 14f,
-            refractPx = 70f,
-            rimGlowDp = 6f,
+            refractionHeightDp = 24f,
+            refractionAmountDp = 36f,
         )
-        val largeSheet = computeAdaptiveLensGeometry(
-            widthPx = 360f * density,
-            heightPx = 220f * density,
+        val largePill = computeKyantLensGeometry(
+            widthPx = 300f * density,
+            heightPx = 120f * density,
             density = density,
-            bevelDp = 14f,
-            refractPx = 70f,
-            rimGlowDp = 6f,
+            refractionHeightDp = 12f,
+            refractionAmountDp = 24f,
         )
-        assertTrue(smallBtn.refractPx < largeSheet.refractPx)
-        assertTrue(smallBtn.bevelPx <= 42f * density * 0.30f + 0.01f)
-        assertEquals(70f, largeSheet.refractPx, 0.01f)
+        assertTrue(smallBtn.refractionHeightPx <= 42f * density * 0.45f + 0.01f)
+        assertTrue(smallBtn.refractionAmountPx <= 42f * density * 0.65f + 0.01f)
+        assertEquals(12f * density, largePill.refractionHeightPx, 0.01f)
+        assertEquals(24f * density, largePill.refractionAmountPx, 0.01f)
     }
 
     @Test
-    fun lensUniformKeyQuantizesJitterAndDetectsMeaningfulChange() {
+    fun kyantEffectKeyQuantizesJitterAndDetectsChanges() {
         val radii = CornerRadiiPx.uniform(48f)
-        val geom = computeAdaptiveLensGeometry(300f, 120f, 3f, 14f, 56f, 6f)
-        val k1 = LensUniformKey.from(
+        val geom = computeKyantLensGeometry(300f, 120f, 3f, 12f, 24f)
+        val k1 = KyantEffectKey.from(
             widthPx = 300f,
             heightPx = 120f,
-            margin = 24,
-            blurRadiusPx = 18.0f,
+            padding = 4,
+            blurRadiusPx = 0f,
             radii = radii,
             geometry = geom,
-            falloff = 2f,
-            dispersion = 0.08f,
-            lightX = 0.866f,
-            lightY = 0.500f,
-            specularStrength = 1.0f,
-            tintArgb = 0x381C2028,
-            adaptiveTint = true,
-            isDark = true,
-            dimAmount = 0f,
-            saturationFactor = 1.16f,
-            press = 0f,
+            depthEffect = 0.3f,
+            dispersion = 0.25f,
+            vibrancy = true,
         )
-        val kTinyJitter = LensUniformKey.from(
+        val kJitter = KyantEffectKey.from(
+            widthPx = 300.1f,
+            heightPx = 120.1f,
+            padding = 4,
+            blurRadiusPx = 0f,
+            radii = radii,
+            geometry = geom,
+            depthEffect = 0.305f,
+            dispersion = 0.254f,
+            vibrancy = true,
+        )
+        val kChanged = KyantEffectKey.from(
             widthPx = 300f,
             heightPx = 120f,
-            margin = 24,
-            blurRadiusPx = 18.1f,
+            padding = 4,
+            blurRadiusPx = 0f,
             radii = radii,
             geometry = geom,
-            falloff = 2f,
-            dispersion = 0.08f,
-            lightX = 0.867f,
-            lightY = 0.501f,
-            specularStrength = 1.0f,
-            tintArgb = 0x381C2028,
-            adaptiveTint = true,
-            isDark = true,
-            dimAmount = 0f,
-            saturationFactor = 1.16f,
-            press = 0f,
+            depthEffect = 0.3f,
+            dispersion = 0.80f,
+            vibrancy = true,
         )
-        val kSpecChanged = LensUniformKey.from(
-            widthPx = 300f,
-            heightPx = 120f,
-            margin = 24,
-            blurRadiusPx = 18.0f,
-            radii = radii,
-            geometry = geom,
-            falloff = 2f,
-            dispersion = 0.08f,
-            lightX = 0.866f,
-            lightY = 0.500f,
-            specularStrength = 1.5f,
-            tintArgb = 0x381C2028,
-            adaptiveTint = true,
-            isDark = true,
-            dimAmount = 0f,
-            saturationFactor = 1.16f,
-            press = 0f,
-        )
-        assertEquals(k1, kTinyJitter)
-        assertNotEquals(k1, kSpecChanged)
+        assertEquals(k1, kJitter)
+        assertNotEquals(k1, kChanged)
     }
 }

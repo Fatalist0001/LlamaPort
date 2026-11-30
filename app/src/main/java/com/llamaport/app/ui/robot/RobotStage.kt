@@ -13,15 +13,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.llamaport.app.ui.glass.LocalGlassSettings
 import com.llamaport.app.ui.theme.ObsidianTheme
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Static Obsidian / Liquid Glass backdrop for the home hero robot: a subtle
- * glass lens disc, dual-lobe specular rim, precision ring with tick marks and
- * a hairline "floor". Nothing here animates so 120 Hz idle frames stay untouched.
+ * Static Obsidian backdrop for the home hero robot: a weak silver reflection
+ * behind it, a thin precision ring with tick marks and a hairline "floor".
+ * Kept crisp without frosted fill so the background and robot stay sharp.
  */
 @Composable
 internal fun RobotStage(
@@ -30,7 +29,6 @@ internal fun RobotStage(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = ObsidianTheme.palette
-    val glass = LocalGlassSettings.current
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
             val base = this.size.minDimension
@@ -41,7 +39,7 @@ internal fun RobotStage(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        palette.silver.copy(alpha = if (glass.enabled) 0.09f else 0.05f),
+                        palette.silver.copy(alpha = 0.06f),
                         Color.Transparent,
                     ),
                     center = Offset(cx, cy),
@@ -54,46 +52,12 @@ internal fun RobotStage(
             // Precision ring with tick marks — a technical, not a "glowing AI
             // orb" frame.
             val ringRadius = base * 0.44f
-            if (glass.enabled) {
-                val fillAlpha = (0.14f + (1f - glass.clarity) * 0.24f).coerceIn(0.08f, 0.45f)
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            palette.glassSurface.copy(alpha = fillAlpha),
-                            palette.card.copy(alpha = fillAlpha * 0.65f),
-                        ),
-                        start = Offset(cx - ringRadius, cy - ringRadius),
-                        end = Offset(cx + ringRadius, cy + ringRadius),
-                    ),
-                    radius = ringRadius,
-                    center = Offset(cx, cy),
-                )
-                val specAlpha = (0.36f * glass.specularStrength).coerceIn(0f, 0.90f)
-                if (specAlpha > 0.01f) {
-                    drawCircle(
-                        brush = Brush.linearGradient(
-                            colorStops = arrayOf(
-                                0.0f to palette.glassBorderBright.copy(alpha = specAlpha),
-                                0.35f to palette.glassBorderDim.copy(alpha = 0.28f),
-                                0.68f to palette.glassBorderDim.copy(alpha = 0.28f),
-                                1.0f to palette.glassBorderBright.copy(alpha = specAlpha * 0.78f),
-                            ),
-                            start = Offset(cx - ringRadius, cy - ringRadius),
-                            end = Offset(cx + ringRadius, cy + ringRadius),
-                        ),
-                        radius = ringRadius,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.2.dp.toPx()),
-                    )
-                }
-            } else {
-                drawCircle(
-                    color = palette.silverDim.copy(alpha = 0.16f),
-                    radius = ringRadius,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-            }
+            drawCircle(
+                color = palette.silverDim.copy(alpha = 0.18f),
+                radius = ringRadius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.dp.toPx()),
+            )
             drawCircle(
                 color = palette.silverDim.copy(alpha = 0.09f),
                 radius = ringRadius * 1.06f,

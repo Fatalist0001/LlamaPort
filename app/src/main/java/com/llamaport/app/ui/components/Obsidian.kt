@@ -44,8 +44,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -58,7 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.llamaport.app.ui.AppIcons
 import com.llamaport.app.ui.glass.LocalGlassSettings
 import com.llamaport.app.ui.glass.liquidGlass
-import com.llamaport.app.ui.glass.liquidSpecularCard
+import com.llamaport.app.ui.glass.rememberLiquidPressState
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.pressable
@@ -67,9 +68,10 @@ import com.llamaport.app.ui.theme.ObsidianTheme
 import com.llamaport.app.ui.theme.PillShape
 
 /**
- * App-wide canvas: deep obsidian (or daylight pearl) with soft dual-pole ambient
- * light and a whisper-quiet technical dot matrix so Liquid Glass rims always have
- * subtle depth and micro-detail to refract.
+ * Dimensional Obsidian (or Daylight pearl) canvas with soft ambient colour waves
+ * and crisp architectural contour arcs cached via `drawWithCache`. Having real
+ * tonal variation and fine curves behind floating Liquid Glass elements makes
+ * edge refraction and dispersion clearly legible even on empty screens.
  */
 @Composable
 fun ObsidianBackground(
@@ -88,66 +90,109 @@ fun ObsidianBackground(
         ),
     ) {
         Spacer(Modifier.fillMaxSize().drawWithCache {
+            val w = size.width
+            val h = size.height
+            val sapphire = if (palette.isDark) Color(0xFF3E68B2) else Color(0xFF6B94DB)
+            val indigo = if (palette.isDark) Color(0xFF5D4C96) else Color(0xFF9C8CE0)
+            val cyanSlate = if (palette.isDark) Color(0xFF3A7B96) else Color(0xFF6BB5CC)
+
             val topGlow = Brush.radialGradient(
                 colors = listOf(
-                    palette.ambientGlowA.copy(
-                        alpha = when {
-                            !glassEnabled -> if (palette.isDark) 0.035f else 0.05f
-                            palette.isDark -> 0.11f
-                            else -> 0.14f
-                        },
-                    ),
+                    sapphire.copy(alpha = if (glassEnabled) (if (palette.isDark) 0.24f else 0.26f) else 0.04f),
                     Color.Transparent,
                 ),
-                center = Offset(size.width * 0.82f, size.height * 0.06f),
-                radius = size.width * 0.92f,
+                center = Offset(w * 0.80f, h * 0.08f),
+                radius = w * 0.95f,
             )
-            val bottomGlow = if (glassEnabled) {
+            val midGlow = if (glassEnabled) {
                 Brush.radialGradient(
                     colors = listOf(
-                        palette.ambientGlowB.copy(alpha = if (palette.isDark) 0.06f else 0.12f),
+                        indigo.copy(alpha = if (palette.isDark) 0.16f else 0.18f),
                         Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.15f, size.height * 0.86f),
-                    radius = size.width * 0.85f,
+                    center = Offset(w * 0.16f, h * 0.46f),
+                    radius = w * 0.88f,
                 )
             } else {
                 null
             }
-            val dotPoints = if (glassEnabled) {
-                val stepPx = 28.dp.toPx()
-                val cols = (size.width / stepPx).toInt().coerceAtMost(24)
-                val rows = (size.height / stepPx).toInt().coerceAtMost(44)
-                if (cols > 0 && rows > 0) {
-                    val list = ArrayList<Offset>(cols * rows)
-                    val offsetX = (size.width - (cols - 1) * stepPx) * 0.5f
-                    val offsetY = (size.height - (rows - 1) * stepPx) * 0.5f
-                    for (r in 0 until rows) {
-                        val y = offsetY + r * stepPx
-                        for (c in 0 until cols) {
-                            list.add(Offset(offsetX + c * stepPx, y))
-                        }
-                    }
-                    list
-                } else {
-                    emptyList()
+            val bottomGlow = if (glassEnabled) {
+                Brush.radialGradient(
+                    colors = listOf(
+                        cyanSlate.copy(alpha = if (palette.isDark) 0.20f else 0.22f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.78f, h * 0.88f),
+                    radius = w * 0.90f,
+                )
+            } else {
+                null
+            }
+
+            // Sweeping geometric ribbons + crisp contour arcs positioned behind the
+            // top bar, center hero/cards and bottom dock so edge refraction is vivid.
+            val topRibbon = if (glassEnabled) {
+                Path().apply {
+                    moveTo(-w * 0.1f, h * 0.14f)
+                    cubicTo(w * 0.28f, h * 0.02f, w * 0.65f, h * 0.18f, w * 1.1f, h * 0.06f)
                 }
             } else {
-                emptyList()
+                null
             }
-            val dotColor = palette.silver.copy(alpha = if (palette.isDark) 0.055f else 0.08f)
-            val dotStroke = 1.2.dp.toPx()
+            val midRibbon = if (glassEnabled) {
+                Path().apply {
+                    moveTo(-w * 0.1f, h * 0.62f)
+                    cubicTo(w * 0.30f, h * 0.50f, w * 0.70f, h * 0.74f, w * 1.1f, h * 0.54f)
+                }
+            } else {
+                null
+            }
+            val bottomRibbon = if (glassEnabled) {
+                Path().apply {
+                    moveTo(-w * 0.1f, h * 0.93f)
+                    cubicTo(w * 0.32f, h * 0.84f, w * 0.68f, h * 0.98f, w * 1.1f, h * 0.88f)
+                }
+            } else {
+                null
+            }
+
+            val ribbonBrush = Brush.horizontalGradient(
+                listOf(
+                    sapphire.copy(alpha = if (palette.isDark) 0.22f else 0.26f),
+                    palette.silver.copy(alpha = if (palette.isDark) 0.18f else 0.22f),
+                    cyanSlate.copy(alpha = if (palette.isDark) 0.22f else 0.26f),
+                ),
+            )
+            val arcColor = palette.silver.copy(alpha = if (palette.isDark) 0.09f else 0.12f)
+            val softStroke = Stroke(width = 28.dp.toPx())
+            val crispStroke = Stroke(width = 1.1.dp.toPx())
+
             onDrawBehind {
                 drawRect(brush = topGlow)
-                if (bottomGlow != null) {
-                    drawRect(brush = bottomGlow)
-                }
-                if (dotPoints.isNotEmpty()) {
-                    drawPoints(
-                        points = dotPoints,
-                        pointMode = PointMode.Points,
-                        color = dotColor,
-                        strokeWidth = dotStroke,
+                if (midGlow != null) drawRect(brush = midGlow)
+                if (bottomGlow != null) drawRect(brush = bottomGlow)
+
+                if (topRibbon != null && midRibbon != null && bottomRibbon != null) {
+                    drawPath(topRibbon, brush = ribbonBrush, style = softStroke)
+                    drawPath(midRibbon, brush = ribbonBrush, style = softStroke)
+                    drawPath(bottomRibbon, brush = ribbonBrush, style = softStroke)
+
+                    drawPath(topRibbon, color = arcColor, style = crispStroke)
+                    drawPath(midRibbon, color = arcColor, style = crispStroke)
+                    drawPath(bottomRibbon, color = arcColor, style = crispStroke)
+
+                    // Subtle large precision rings crossing the top and bottom glass bands
+                    drawCircle(
+                        color = arcColor,
+                        radius = w * 0.42f,
+                        center = Offset(w * 0.76f, h * 0.10f),
+                        style = crispStroke,
+                    )
+                    drawCircle(
+                        color = arcColor.copy(alpha = arcColor.alpha * 0.75f),
+                        radius = w * 0.56f,
+                        center = Offset(w * 0.24f, h * 0.88f),
+                        style = crispStroke,
                     )
                 }
             }
@@ -252,35 +297,52 @@ fun ObsidianIconButton(
     liquidGlass: Boolean = false,
 ) {
     if (pressEffect) {
-        val surfaceModifier = if (liquidGlass) {
-            Modifier.liquidGlass(
-                shape = shape,
-                fallbackColor = if (container != Color.Transparent) container else ObsidianTheme.palette.card,
-            )
-        } else if (container != Color.Transparent || borderColor != null) {
-            Modifier.liquidSpecularCard(
-                shape = shape,
-                containerColor = if (container != Color.Transparent) container else ObsidianTheme.palette.card.copy(alpha = 0.4f),
-                borderAccent = borderColor,
-            )
+        if (liquidGlass) {
+            val pressState = rememberLiquidPressState()
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+                    .liquidGlass(
+                        shape = shape,
+                        pressState = pressState,
+                        fallbackColor = if (container != Color.Transparent) container else ObsidianTheme.palette.card,
+                    )
+                    .clip(shape)
+                    .clickable(enabled = enabled, onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
         } else {
-            Modifier
-        }
-        Box(
-            modifier = modifier
-                .size(size)
-                .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
-                .then(surfaceModifier)
-                .clip(shape)
-                .pressable(enabled = enabled, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(iconSize),
-            )
+            Box(
+                modifier = modifier
+                    .size(size)
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+                    .clip(shape)
+                    .background(container)
+                    .then(
+                        if (borderColor != null) {
+                            Modifier.border(1.dp, borderColor, shape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .pressable(enabled = enabled, onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
         }
     } else {
         // No press Animatable and no graphics layer. The regular clickable
@@ -290,18 +352,15 @@ fun ObsidianIconButton(
         Box(
             modifier = modifier
                 .size(size)
+                .clip(shape)
+                .background(container)
                 .then(
-                    if (container != Color.Transparent || borderColor != null) {
-                        Modifier.liquidSpecularCard(
-                            shape = shape,
-                            containerColor = if (container != Color.Transparent) container else ObsidianTheme.palette.card.copy(alpha = 0.4f),
-                            borderAccent = borderColor,
-                        )
+                    if (borderColor != null) {
+                        Modifier.border(1.dp, borderColor, shape)
                     } else {
                         Modifier
                     },
                 )
-                .clip(shape)
                 .clickable(
                     enabled = enabled,
                     onClick = {
@@ -323,7 +382,7 @@ fun ObsidianIconButton(
 
 enum class ObsidianButtonStyle { Primary, Secondary, Ghost }
 
-/** Brand button: silver glass for primary action, specular glass for the rest. */
+/** Brand button: optional Liquid Glass button over rich backdrop, or crisp Obsidian pill. */
 @Composable
 fun ObsidianButton(
     text: String,
@@ -338,42 +397,78 @@ fun ObsidianButton(
     val palette = ObsidianTheme.palette
     val glassEnabled = LocalGlassSettings.current.enabled
     val background = when (style) {
-        ObsidianButtonStyle.Primary -> if (glassEnabled) palette.silver.copy(alpha = 0.90f) else palette.silver
+        ObsidianButtonStyle.Primary -> palette.silver
         ObsidianButtonStyle.Secondary -> palette.nested
         ObsidianButtonStyle.Ghost -> palette.card.copy(alpha = 0.55f)
     }
-    val contentColor = when (style) {
-        ObsidianButtonStyle.Primary -> palette.onSilver
-        ObsidianButtonStyle.Secondary -> palette.textPrimary
-        ObsidianButtonStyle.Ghost -> palette.textSecondary
+    val contentColor = when {
+        liquidGlass && glassEnabled && style == ObsidianButtonStyle.Primary -> palette.textPrimary
+        style == ObsidianButtonStyle.Primary -> palette.onSilver
+        style == ObsidianButtonStyle.Secondary -> palette.textPrimary
+        else -> palette.textSecondary
     }
     val shape = PillShape
-    val surfaceModifier = when {
-        liquidGlass && style != ObsidianButtonStyle.Primary -> Modifier.liquidGlass(
-            shape = shape,
-            fallbackColor = background,
-        )
-        liquidGlass && style == ObsidianButtonStyle.Primary -> Modifier.liquidGlass(
-            shape = shape,
-            tintColor = palette.silver.copy(alpha = if (palette.isDark) 0.78f else 0.86f),
-            fallbackColor = palette.silver,
-        )
-        style == ObsidianButtonStyle.Primary -> Modifier
-            .background(background, shape)
-            .border(1.dp, palette.glassBorderBright.copy(alpha = if (glassEnabled) 0.55f else 0f), shape)
-        else -> Modifier.liquidSpecularCard(
-            shape = shape,
-            containerColor = background,
-            borderAccent = if (!glassEnabled && style == ObsidianButtonStyle.Secondary) palette.hairlineStrong else null,
-        )
+    if (liquidGlass) {
+        val pressState = rememberLiquidPressState()
+        val glassTint = when (style) {
+            ObsidianButtonStyle.Primary -> palette.silver.copy(alpha = if (palette.isDark) 0.20f else 0.32f)
+            ObsidianButtonStyle.Secondary -> null
+            ObsidianButtonStyle.Ghost -> palette.glassSurface.copy(alpha = 0.08f)
+        }
+        Box(
+            modifier = modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .heightIn(min = 48.dp)
+                .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+                .liquidGlass(
+                    shape = shape,
+                    tintColor = glassTint,
+                    pressState = pressState,
+                    fallbackColor = background,
+                )
+                .clip(shape)
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 20.dp, vertical = 13.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        leadingIcon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        return
     }
     Box(
         modifier = modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = 48.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .then(surfaceModifier)
             .clip(shape)
+            .background(background)
+            .then(
+                when (style) {
+                    ObsidianButtonStyle.Secondary -> Modifier.border(1.dp, palette.hairlineStrong, shape)
+                    ObsidianButtonStyle.Ghost -> Modifier.border(1.dp, palette.hairline, shape)
+                    ObsidianButtonStyle.Primary -> Modifier
+                },
+            )
             .pressable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center,
@@ -402,7 +497,7 @@ fun ObsidianButton(
     }
 }
 
-/** Compact technical pill; [selected] gives it a silver specular rim. */
+/** Compact technical pill; [selected] gives it a silver rim. */
 @Composable
 fun ObsidianChip(
     text: String,
@@ -414,15 +509,12 @@ fun ObsidianChip(
 ) {
     val palette = ObsidianTheme.palette
     val bg = if (selected) palette.elevated else palette.nested
-    val border = if (selected) palette.silver.copy(alpha = 0.50f) else null
+    val border = if (selected) palette.silver.copy(alpha = 0.45f) else palette.hairline
     val base = modifier
         .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-        .liquidSpecularCard(
-            shape = PillShape,
-            containerColor = bg,
-            borderAccent = border,
-        )
         .clip(PillShape)
+        .background(bg)
+        .border(1.dp, border, PillShape)
     val clickable = if (onClick != null) {
         base.pressable(enabled = enabled, onClick = onClick)
     } else {
@@ -458,14 +550,14 @@ fun ObsidianDialogButton(
 ) {
     val palette = ObsidianTheme.palette
     val bg = when {
-        destructive -> palette.error.copy(alpha = 0.16f)
+        destructive -> palette.error.copy(alpha = 0.14f)
         accent -> palette.nested
-        else -> palette.card.copy(alpha = 0.45f)
+        else -> Color.Transparent
     }
     val border = when {
-        destructive -> palette.error.copy(alpha = 0.48f)
-        accent -> null
-        else -> null
+        destructive -> palette.error.copy(alpha = 0.42f)
+        accent -> palette.hairlineStrong
+        else -> palette.hairline
     }
     val textColor = when {
         destructive -> palette.error
@@ -476,12 +568,9 @@ fun ObsidianDialogButton(
         modifier = modifier
             .heightIn(min = 42.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .liquidSpecularCard(
-                shape = PillShape,
-                containerColor = bg,
-                borderAccent = border,
-            )
             .clip(PillShape)
+            .background(bg)
+            .border(1.dp, border, PillShape)
             .pressable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

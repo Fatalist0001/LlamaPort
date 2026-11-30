@@ -85,9 +85,8 @@ import com.llamaport.app.ui.components.SilverPulseOverlay
 import com.llamaport.app.ui.components.StateDot
 import com.llamaport.app.ui.glass.LiquidDialog
 import com.llamaport.app.ui.glass.LocalGlassSettings
-import com.llamaport.app.ui.glass.LocalLiquidBackdrop
 import com.llamaport.app.ui.glass.liquidGlass
-import com.llamaport.app.ui.glass.liquidSpecularCard
+import com.llamaport.app.ui.glass.rememberLiquidPressState
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.Reveal
@@ -147,16 +146,18 @@ internal fun ModelChip(
         else -> "не выбрана"
     }
     val pulse = state.loadingModel || state.serviceDead
+    val pressState = rememberLiquidPressState()
 
     Row(
         modifier = modifier
             .height(48.dp)
             .liquidGlass(
                 shape = PillShape,
+                pressState = pressState,
                 fallbackColor = palette.card,
             )
             .clip(PillShape)
-            .pressable(hapticsEnabled = false, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(start = 7.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -381,50 +382,25 @@ internal fun AppDrawer(
     val sessionsListState = rememberLazyListState()
     val scrolling by remember { derivedStateOf { sessionsListState.isScrollInProgress } }
 
-    val glassSettings = LocalGlassSettings.current
-    val backdropController = LocalLiquidBackdrop.current
-    androidx.compose.runtime.DisposableEffect(drawerActive, backdropController) {
-        if (drawerActive && backdropController != null) {
-            backdropController.fullScreenOverlayOpen = true
-        }
-        onDispose {
-            if (drawerActive && backdropController != null) {
-                backdropController.fullScreenOverlayOpen = false
-            }
-        }
-    }
-    val drawerShape = remember { RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp) }
-    val drawerTintAlpha = kotlin.math.max(
-        glassSettings.tintAlpha + (if (palette.isDark) 0.44f else 0.56f),
-        if (palette.isDark) 0.58f else 0.70f,
-    ).coerceAtMost(0.92f)
-
     ModalDrawerSheet(
         modifier = Modifier
             .fillMaxHeight()
             .fillMaxWidth(0.82f),
-        drawerContainerColor = Color.Transparent,
+        drawerContainerColor = palette.background,
         drawerContentColor = palette.textPrimary,
         // A rounded full-height Surface forces the changing LazyColumn into an
-        // offscreen texture; keep the sheet rectangular and draw the glass panel
-        // on a sibling background Box so LazyColumn rows draw directly.
+        // offscreen texture; keep the sheet rectangular so rows draw directly.
         drawerShape = RectangleShape,
     ) {
-        Box(Modifier.fillMaxSize()) {
-            if (drawerActive) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .liquidGlass(
-                            shape = drawerShape,
-                            tintColor = palette.surface.copy(alpha = drawerTintAlpha),
-                            blurScale = 0.72f,
-                            refractionScale = 0.72f,
-                            fallbackColor = palette.background,
-                            skipLensShader = true,
-                        ),
-                )
-            }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.surface, palette.background),
+                    ),
+                ),
+        ) {
             Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                 DrawerPart(reveal, 0) {
                     Column {
@@ -572,16 +548,17 @@ internal fun AppDrawer(
                                 .fillMaxWidth()
                                 .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
                                 .heightIn(min = 54.dp)
-                                .liquidSpecularCard(
-                                    shape = PillShape,
-                                    containerColor = palette.card,
-                                    borderAccent = if (state.sandboxSummary.fileCount > 0) {
-                                        palette.silver.copy(alpha = 0.34f)
-                                    } else {
-                                        null
-                                    },
-                                )
                                 .clip(PillShape)
+                                .background(palette.card)
+                                .border(
+                                    1.dp,
+                                    if (state.sandboxSummary.fileCount > 0) {
+                                        palette.silver.copy(alpha = 0.28f)
+                                    } else {
+                                        palette.hairline
+                                    },
+                                    PillShape,
+                                )
                                 .pressable(onClick = onOpenSandbox)
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -635,11 +612,9 @@ internal fun AppDrawer(
                                 .fillMaxWidth()
                                 .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)
                                 .heightIn(min = 52.dp)
-                                .liquidSpecularCard(
-                                    shape = PillShape,
-                                    containerColor = palette.card,
-                                )
                                 .clip(PillShape)
+                                .background(palette.card)
+                                .border(1.dp, palette.hairline, PillShape)
                                 .pressable(onClick = onOpenSettings)
                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -944,6 +919,7 @@ internal fun HomeEmptyState(
                             onClick = onChooseModel,
                             leadingIcon = AppIcons.Document,
                             modifier = Modifier.widthIn(max = 300.dp),
+                            liquidGlass = true,
                         )
                     }
                 } else {
@@ -981,31 +957,21 @@ private fun QuickActionCard(
     compact: Boolean,
 ) {
     val palette = ObsidianTheme.palette
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val border by animateColorAsState(
-        targetValue = if (pressed) palette.silver.copy(alpha = 0.5f) else palette.hairline,
-        animationSpec = tween(MotionTokens.Durations.MICRO),
-        label = "quickCardBorder",
-    )
-    val background by animateColorAsState(
-        targetValue = if (pressed) palette.nested else palette.card,
-        animationSpec = tween(MotionTokens.Durations.MICRO),
-        label = "quickCardBackground",
-    )
+    val glassEnabled = LocalGlassSettings.current.enabled
+    val pressState = rememberLiquidPressState()
     val cardShape = RoundedCornerShape(22.dp)
     Column(
         modifier = modifier
             .height(if (compact) 82.dp else 88.dp)
-            .liquidSpecularCard(
+            .liquidGlass(
                 shape = cardShape,
-                containerColor = background,
-                borderAccent = if (pressed) border else null,
+                pressState = pressState,
+                fallbackColor = palette.card,
             )
             .clip(cardShape)
             .clickable(
-                interactionSource = interaction,
-                indication = ripple(),
+                interactionSource = remember { MutableInteractionSource() },
+                indication = if (glassEnabled) null else ripple(),
                 onClick = onClick,
             )
             .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -1014,7 +980,7 @@ private fun QuickActionCard(
         Icon(
             imageVector = action.icon,
             contentDescription = null,
-            tint = if (pressed) palette.silver else palette.silverDim,
+            tint = palette.silver,
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.height(8.dp))

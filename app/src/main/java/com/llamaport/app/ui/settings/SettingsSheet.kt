@@ -5,8 +5,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -45,8 +47,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
@@ -76,8 +81,10 @@ import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.StateDot
 import com.llamaport.app.ui.glass.GlassPreset
 import com.llamaport.app.ui.glass.GlassSettings
+import com.llamaport.app.ui.glass.LiquidBackdropHost
 import com.llamaport.app.ui.glass.LocalGlassSettings
-import com.llamaport.app.ui.glass.liquidSpecularCard
+import com.llamaport.app.ui.glass.liquidGlass
+import com.llamaport.app.ui.glass.rememberLiquidPressState
 import com.llamaport.app.ui.models.CloudCompatControls
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.MotionTokens
@@ -691,11 +698,9 @@ private fun SettingsSection(
     Column(
         Modifier
             .fillMaxWidth()
-            .liquidSpecularCard(
-                shape = PanelShape,
-                containerColor = palette.card,
-            )
-            .clip(PanelShape),
+            .clip(PanelShape)
+            .background(palette.card)
+            .border(1.dp, palette.hairline, PanelShape),
     ) {
         Row(
             Modifier
@@ -926,11 +931,9 @@ private fun FlashAttentionControl(
     Row(
         Modifier
             .fillMaxWidth()
-            .liquidSpecularCard(
-                shape = PillShape,
-                containerColor = palette.nested,
-            )
             .clip(PillShape)
+            .background(palette.nested)
+            .border(1.dp, palette.hairline, PillShape)
             .padding(3.dp),
     ) {
         FLASH_ATTN_LABELS.forEachIndexed { index, label ->
@@ -1297,8 +1300,8 @@ private fun Notice(text: String, color: Color) {
 }
 
 /**
- * Temporary testing controls for Liquid Glass clarity, specular highlight and
- * optical lens parameters (QWEA0/Liquid-Glass-Android AGSL pipeline).
+ * Temporary testing controls for Kyant0-style Liquid Glass clarity, highlight
+ * and optics, with a live interactive glass preview strip.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1308,6 +1311,7 @@ private fun GlassClaritySection(
     onToggle: () -> Unit,
     onUpdateGlass: ((GlassSettings) -> GlassSettings) -> Unit,
 ) {
+    val palette = ObsidianTheme.palette
     val glass = LocalGlassSettings.current
     var opticsExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -1318,6 +1322,95 @@ private fun GlassClaritySection(
         expanded = expanded,
         onToggle = onToggle,
     ) {
+        // Live mini-stage with high-contrast stripes + label so refraction and
+        // highlight changes are immediately visible right inside the test panel.
+        val previewShape = RoundedCornerShape(18.dp)
+        val previewPress = rememberLiquidPressState()
+        LiquidBackdropHost(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .clip(previewShape)
+                .border(1.dp, palette.hairline, previewShape),
+            backdrop = {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(86.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xFF1D3564),
+                                    Color(0xFF3E316D),
+                                    Color(0xFF1E5D72),
+                                ),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.fillMaxWidth().height(86.dp)) {
+                        val step = 18.dp.toPx()
+                        var x = -size.height
+                        while (x < size.width + size.height) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.24f),
+                                start = Offset(x, 0f),
+                                end = Offset(x + size.height, size.height),
+                                strokeWidth = 2.dp.toPx(),
+                            )
+                            x += step
+                        }
+                        drawCircle(
+                            color = Color(0xFF9BC9AE).copy(alpha = 0.38f),
+                            radius = 28.dp.toPx(),
+                            center = Offset(size.width * 0.22f, size.height * 0.5f),
+                        )
+                        drawCircle(
+                            color = Color(0xFFD9B77E).copy(alpha = 0.35f),
+                            radius = 24.dp.toPx(),
+                            center = Offset(size.width * 0.78f, size.height * 0.5f),
+                            style = Stroke(width = 4.dp.toPx()),
+                        )
+                    }
+                    Text(
+                        "LLAMAPORT · LIQUID GLASS",
+                        style = MonoNumeric,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+            },
+            overlays = {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(86.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .height(48.dp)
+                            .liquidGlass(
+                                shape = PillShape,
+                                pressState = previewPress,
+                                fallbackColor = palette.card,
+                            )
+                            .clip(PillShape)
+                            .clickable(onClick = {})
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "Стекло · ${glass.preset.label}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            },
+        )
+
+        Spacer(Modifier.height(12.dp))
         SwitchRow(
             label = "Эффект жидкого стекла",
             checked = glass.enabled,
@@ -1390,10 +1483,10 @@ private fun GlassClaritySection(
                 SettingsSlider(
                     label = "Размытие",
                     value = glass.blurRadiusDp,
-                    range = 0f..28f,
+                    range = 0f..18f,
                     enabled = glass.enabled,
                     display = { "${formatFloat(it, 1)} dp" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 28f) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 18f) },
                     decimal = true,
                     onValueChange = { value ->
                         onUpdateGlass {
@@ -1405,50 +1498,50 @@ private fun GlassClaritySection(
                     },
                 )
                 SettingsSlider(
-                    label = "Преломление",
-                    value = glass.refractionPx,
-                    range = 0f..140f,
-                    enabled = glass.enabled,
-                    display = { "${it.roundToInt()} px" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 140f) },
-                    onValueChange = { value ->
-                        onUpdateGlass {
-                            it.copy(
-                                preset = GlassPreset.Custom,
-                                refractionPx = value.roundToInt().toFloat(),
-                            )
-                        }
-                    },
-                )
-                SettingsSlider(
-                    label = "Толщина фаски",
-                    value = glass.bevelDp,
-                    range = 4f..48f,
+                    label = "Высота мениска",
+                    value = glass.refractionHeightDp,
+                    range = 2f..28f,
                     enabled = glass.enabled,
                     display = { "${it.roundToInt()} dp" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(4f, 48f) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(2f, 28f) },
                     onValueChange = { value ->
                         onUpdateGlass {
                             it.copy(
                                 preset = GlassPreset.Custom,
-                                bevelDp = value.roundToInt().toFloat(),
+                                refractionHeightDp = value.roundToInt().toFloat(),
                             )
                         }
                     },
                 )
                 SettingsSlider(
-                    label = "Ширина блика",
-                    value = glass.rimGlowDp,
-                    range = 0f..14f,
+                    label = "Сила преломления",
+                    value = glass.refractionAmountDp,
+                    range = 0f..40f,
                     enabled = glass.enabled,
-                    display = { "${formatFloat(it, 1)} dp" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 14f) },
+                    display = { "${it.roundToInt()} dp" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 40f) },
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                refractionAmountDp = value.roundToInt().toFloat(),
+                            )
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Глубина линзы",
+                    value = glass.depthEffect,
+                    range = 0f..1f,
+                    enabled = glass.enabled,
+                    display = { formatFloat(it, 2) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 1f) },
                     decimal = true,
                     onValueChange = { value ->
                         onUpdateGlass {
                             it.copy(
                                 preset = GlassPreset.Custom,
-                                rimGlowDp = roundTo(value, 10),
+                                depthEffect = roundTo(value, 100),
                             )
                         }
                     },
@@ -1456,10 +1549,10 @@ private fun GlassClaritySection(
                 SettingsSlider(
                     label = "Дисперсия",
                     value = glass.dispersion,
-                    range = 0f..0.35f,
+                    range = 0f..1f,
                     enabled = glass.enabled,
                     display = { formatFloat(it, 2) },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 0.35f) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 1f) },
                     decimal = true,
                     onValueChange = { value ->
                         onUpdateGlass {
@@ -1471,20 +1564,21 @@ private fun GlassClaritySection(
                     },
                 )
                 SwitchRow(
+                    label = "Интерактивный блик",
+                    description = "Отклик стекла при нажатии",
+                    checked = glass.interactiveHighlight,
+                    enabled = glass.enabled,
+                    onChange = { checked ->
+                        onUpdateGlass { it.copy(interactiveHighlight = checked) }
+                    },
+                )
+                SwitchRow(
                     label = "Блики от наклона",
                     description = "Датчик гравитации",
                     checked = glass.sensorHighlight,
                     enabled = glass.enabled,
                     onChange = { checked ->
                         onUpdateGlass { it.copy(sensorHighlight = checked) }
-                    },
-                )
-                SwitchRow(
-                    label = "Адаптивный тон",
-                    checked = glass.adaptiveTint,
-                    enabled = glass.enabled,
-                    onChange = { checked ->
-                        onUpdateGlass { it.copy(adaptiveTint = checked) }
                     },
                 )
                 ObsidianButton(

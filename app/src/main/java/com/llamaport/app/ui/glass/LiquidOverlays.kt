@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -124,18 +125,6 @@ fun LiquidBottomSheet(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dragOffset = remember { Animatable(0f) }
-    val backdropController = LocalLiquidBackdrop.current
-
-    DisposableEffect(visible, backdropController) {
-        if (visible && backdropController != null) {
-            backdropController.fullScreenOverlayOpen = true
-        }
-        onDispose {
-            if (backdropController != null) {
-                backdropController.fullScreenOverlayOpen = false
-            }
-        }
-    }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -199,12 +188,6 @@ fun LiquidBottomSheet(
         val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
         val maxSheetHeight = screenHeightDp * maxHeightFraction
         val dismissThresholdPx = with(density) { 110.dp.toPx() }
-        val sheetTintAlpha = max(
-            settings.tintAlpha + (if (palette.isDark) 0.42f else 0.56f),
-            if (palette.isDark) 0.56f else 0.68f,
-        ).coerceAtMost(0.92f)
-        val sheetTint = (if (palette.isDark) palette.surface else palette.card)
-            .copy(alpha = sheetTintAlpha)
 
         Box(
             Modifier
@@ -217,15 +200,9 @@ fun LiquidBottomSheet(
                     .fillMaxWidth()
                     .heightIn(max = maxSheetHeight)
                     .offset { IntOffset(0, dragOffset.value.roundToInt().coerceAtLeast(0)) }
-                    .liquidGlass(
-                        shape = SheetShape,
-                        tintColor = sheetTint,
-                        blurScale = 0.72f,
-                        refractionScale = 0.75f,
-                        fallbackColor = palette.surface,
-                        skipLensShader = true,
-                    )
                     .clip(SheetShape)
+                    .background(palette.surface)
+                    .border(1.dp, palette.hairline, SheetShape)
                     .pointerInput(Unit) {}
                     .navigationBarsPadding()
                     .imePadding(),
@@ -418,9 +395,9 @@ private fun LiquidDialogCard(
         palette.scrim.copy(alpha = 0.30f)
     }
     val dialogTintAlpha = max(
-        settings.tintAlpha + (if (palette.isDark) 0.48f else 0.60f),
-        if (palette.isDark) 0.64f else 0.74f,
-    ).coerceAtMost(0.94f)
+        settings.tintAlpha + (if (palette.isDark) 0.52f else 0.64f),
+        if (palette.isDark) 0.68f else 0.78f,
+    ).coerceAtMost(0.92f)
     val dialogTint = palette.card.copy(alpha = dialogTintAlpha)
 
     Box(
@@ -446,11 +423,9 @@ private fun LiquidDialogCard(
                 .liquidGlass(
                     shape = DialogShape,
                     tintColor = dialogTint,
-                    blurScale = 0.85f,
                     refractionScale = 0.85f,
                     fallbackColor = palette.card,
                 )
-                .clip(DialogShape)
                 .pointerInput(Unit) {}
                 .padding(22.dp),
         ) {
