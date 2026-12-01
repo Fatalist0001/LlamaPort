@@ -21,15 +21,44 @@ OpenAI-совместимые провайдеры. UI — собственна�
 | Команда | Назначение |
 |---|---|
 | `scripts/gradle.sh :app:compileDebugKotlin` | быстрая проверка компиляции |
-| `scripts/gradle.sh :app:testDebugUnitTest` | unit-тесты (пока только cloud-слой, pure JVM) |
+| `scripts/test-unit.sh [--tests '*Класс']` | unit-тесты: чистая логика + Robolectric (без устройства) |
+| `scripts/coverage.sh` | то же + отчёт JaCoCo и сводка по пакетам в консоль |
 | `scripts/build-test.sh` | **тестовая сборка для устройства** → `LlamaPort-release-debugsigned.apk` |
 | `scripts/build-apk.sh` | debug APK → `LlamaPort-debug.apk` (только для отладки; для тестов не нужен) |
 | `scripts/build-release.sh` | подписанный release APK → `LlamaPort-release.apk` (для раздачи) |
 | `scripts/build-native.sh` | кросс-сборка llama.cpp под arm64 |
+| `scripts/fetch-robolectric.sh` | разово скачать runtime Robolectric в `.robolectric/` (~160 МБ, в git не входит) |
 | `scripts/test-device.sh` | поставить APK на устройство с моделью, снять скриншот |
 
 - `SKIP_NATIVE=1` перед любой сборкой — не пересобирать нативную часть
   (меняется редко; результат лежит в `app/src/main/jniLibs/`, в git не входит).
+
+### Unit-тесты
+
+`scripts/test-unit.sh` — единственный правильный способ запускать тесты: он
+держит Kotlin-компилятор внутри процесса Gradle (демон не может писать в
+read-only `$HOME`) и сериализует запуски через `flock`, поэтому параллельные
+сборки/агенты не портят `app/build`.
+
+Тесты делятся на два вида:
+
+- **чистая логика** (`app/src/test/java/...`) — протокол инструментов, cloud-слой,
+  политика и автомат телефона; быстрые, без Android;
+- **Robolectric** (`@RunWith(RobolectricTestRunner::class)`) — то, что требует
+  классов Android: чтение дерева доступности, сервис, `ChatViewModel`. SDK задан
+  в `app/src/test/resources/robolectric.properties`; runtime подключается офлайн из
+  `.robolectric/`, потому что `$HOME/.m2` недоступен для записи. Перед первым
+  запуском на новой машине — `scripts/fetch-robolectric.sh`.
+
+Покрытие считается по unit-тестам (`scripts/coverage.sh`,
+`app/build/reports/coverage/test/debug/index.html`). Compose-UI, JNI/llama.cpp,
+CPython и реальная сеть провайдеров в него не входят — они проверяются руками на
+устройстве.
+
+В `app/build.gradle.kts` у тестовой задачи включён `includeNoLocationClasses`:
+Robolectric определяет классы приложения в своём class loader'е, у них нет code
+source, и без этого флага JaCoCo молча пропускает **все** Robolectric-тесты —
+цифры покрытия остаются от одних только чистых JVM-тестов.
 
 ### Тестируем только на `LlamaPort-release-debugsigned.apk`
 
@@ -52,8 +81,8 @@ OpenAI-совместимые провайдеры. UI — собственна�
 значит проблема настоящая, и смотреть надо на UI-поток (GPU в этом приложении
 не является узким местом: 99-й перцентиль GPU — 7 мс в обоих случаях).
 
-- Компиляция и тесты обязательны перед сдачей любых изменений; UI-тестовой
-  инфраструктуры нет — изменения интерфейса проверяются сборкой + ручным
+- Компиляция и тесты обязательны перед сдачей любых изменений; Compose-UI
+  по-прежнему без тестов — изменения интерфейса проверяются сборкой + ручным
   прогоном на устройстве (`scripts/test-device.sh`).
 - Подпись: debug-ключ (`LlamaPort-debug.apk`,
   `LlamaPort-release-debugsigned.apk`) и официальный release-ключ

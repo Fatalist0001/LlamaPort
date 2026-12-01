@@ -45,3 +45,6 @@ perf/
 freebuff-chat-*.md
 session-*.json
 sessions.json
+
+# Robolectric android-all runtime (see scripts/fetch-robolectric.sh)
+.robolectric/

@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    jacoco
 }
 
 android {
@@ -54,6 +55,11 @@ android {
     }
 
     buildTypes {
+        // Unit tests run against the debug variant; `scripts/coverage.sh` reads the
+        // coverage data this produces. Release builds are unaffected.
+        debug {
+            enableUnitTestCoverage = true
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -80,6 +86,27 @@ android {
         aidl = true
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // Robolectric normally caches the android-all runtime in $HOME/.m2, which
+                // is read-only on this machine. Resolve it from a repo-local folder
+                // instead (see scripts/fetch-robolectric.sh).
+                it.systemProperty("robolectric.offline", "true")
+                it.systemProperty("robolectric.dependency.dir", rootProject.file(".robolectric").absolutePath)
+                // Robolectric defines the app's classes in its own sandbox class loader, so
+                // they carry no code source and the JaCoCo agent skips them by default: every
+                // Robolectric test would be missing from the coverage report. JDK internals
+                // must stay excluded, or instrumenting them breaks the JVM on JDK 9+.
+                it.extensions.findByType(org.gradle.testing.jacoco.plugins.JacocoTaskExtension::class.java)?.apply {
+                    isIncludeNoLocationClasses = true
+                    setExcludes(listOf("jdk.internal.*"))
+                }
+            }
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -101,11 +128,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Pure JVM tests for the cloud layer (wire format, SSE decoding, capability
-    // negotiation, provider store). The Android SDK stubs org.json, so the real
-    // implementation is added for the test runtime only.
+    // JVM tests: pure logic (wire format, protocol, phone policy) plus Robolectric
+    // suites for the accessibility reader and the view model. The Android SDK stubs
+    // org.json, so the real implementation is added for the test runtime only.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // Robolectric gives the Android framework classes real behaviour on the JVM so
+    // the accessibility reader and the view model can be tested without a device.
+    testImplementation("org.robolectric:robolectric:4.13")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
