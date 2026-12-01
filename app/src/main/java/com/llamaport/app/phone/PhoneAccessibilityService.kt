@@ -167,7 +167,11 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
         val byPackage = entries.filter { it.activityInfo.packageName == target }
         val matching = byPackage.ifEmpty { entries.filter { it.loadLabel(pm)?.toString()?.trim()?.equals(target, ignoreCase = true) == true } }
         val pkg = matching.map { it.activityInfo.packageName }.distinct().singleOrNull() ?: return null
-        if (pkg == packageName || PhoneSurfaceRules.protectedPackage(pkg)) return null
+        // LlamaPort itself is never a target. An autonomous run may open an application whose
+        // package name looks protected — the policy and the reader already allow that level to
+        // enter it — while the other levels keep refusing it here as well.
+        if (pkg == packageName) return null
+        if (coordinator.state.value.trust != PhoneTrust.AUTONOMOUS && PhoneSurfaceRules.protectedPackage(pkg)) return null
         val components = matching.map { ComponentName(pkg, it.activityInfo.name) }.distinct()
         components.singleOrNull() ?: pm.getLaunchIntentForPackage(pkg)?.component?.takeIf { it in components }
     }.getOrNull()

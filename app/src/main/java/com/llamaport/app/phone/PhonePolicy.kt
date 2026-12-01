@@ -16,6 +16,7 @@ internal sealed interface PhoneRule {
 internal object PhonePolicy {
     private const val OPEN = "<tool_call>"
     private const val CLOSE = "</tool_call>"
+    private const val APP_PACKAGE = "com.llamaport.app"
     private val thought = Regex("""<(\|?)(/?)(think(?:ing)?)(\|?)>""", RegexOption.IGNORE_CASE)
     private val marker = Regex("""<\s*/?\s*\|?\s*(?:tool[ _]?calls?|function[ _=]|invoke|think)|\[tool_calls\]|to=functions\.|[|｜]DSML[|｜]""", RegexOption.IGNORE_CASE)
     private val global = setOf("back", "home", "recents", "notifications", "quick_settings")
@@ -84,20 +85,27 @@ internal object PhonePolicy {
 
     fun safe(screen: PhoneScreen): Boolean {
         if (screen.blocked || screen.windowId < 0 || screen.stamp.isBlank() || screen.packageName.isBlank()) return false
-        if (screen.surface == "own" || screen.packageName == "com.llamaport.app") {
-            return screen.surface == "own" && screen.packageName == "com.llamaport.app" && screen.nodes.isEmpty()
-        }
+        if (screen.surface == "own" || screen.packageName == APP_PACKAGE) return ownWindow(screen)
         // Labels of individual nodes are not a screen-level verdict: the reader already censors a
         // node whose own text names a secret, and evaluate() re-checks the target before acting.
         return !screen.sensitive && screen.surface in setOf("app", "system", "launcher") &&
             !PhoneSurfaceRules.protectedPackage(screen.packageName)
     }
 
+    private fun ownWindow(screen: PhoneScreen): Boolean =
+        screen.surface == "own" && screen.packageName == APP_PACKAGE && screen.nodes.isEmpty()
+
     /** Whether the run may use this observation at all. Autonomous mode still refuses a window
-     * the reader could not describe, or one holding secrets that are never sent to a provider. */
-    fun usable(screen: PhoneScreen, trust: PhoneTrust): Boolean =
-        if (trust == PhoneTrust.AUTONOMOUS) !screen.blocked && !screen.sensitive && screen.stamp.isNotBlank()
-        else safe(screen)
+     * the reader could not describe, or one holding secrets that are never sent to a provider.
+     * It only drops the surface and package-name restrictions; the own LlamaPort window stays
+     * readable, because a task normally starts inside it and the reader marks it sensitive
+     * merely for having no content. */
+    fun usable(screen: PhoneScreen, trust: PhoneTrust): Boolean {
+        if (screen.blocked || screen.windowId < 0 || screen.stamp.isBlank() || screen.packageName.isBlank()) return false
+        if (screen.surface == "own" || screen.packageName == APP_PACKAGE) return ownWindow(screen)
+        if (trust != PhoneTrust.AUTONOMOUS) return safe(screen)
+        return !screen.sensitive
+    }
 
     fun evaluate(config: PhoneConfig, action: PhoneAction, screen: PhoneScreen): PhoneRule {
         if (config.trust == PhoneTrust.AUTONOMOUS) {

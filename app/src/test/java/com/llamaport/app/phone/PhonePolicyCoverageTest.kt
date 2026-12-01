@@ -253,6 +253,22 @@ class PhonePolicyCoverageTest {
 
     // ---------------------------------------------------------------- wire format
 
+    @Test fun `usable keeps the own window exemption in autonomous mode`() {
+        val own = screen.copy(packageName = "com.llamaport.app", surface = "own", nodes = emptyList(), sensitive = true)
+        assertTrue(PhonePolicy.usable(own, PhoneTrust.FULL_INPUT))
+        // The own window is marked sensitive only because it has no readable content. Starting a
+        // task inside LlamaPort is the normal case, so this must not end an autonomous run.
+        assertTrue(PhonePolicy.usable(own, PhoneTrust.AUTONOMOUS))
+        assertFalse(PhonePolicy.usable(own.copy(nodes = listOf(button)), PhoneTrust.AUTONOMOUS))
+        assertFalse(PhonePolicy.usable(screen.copy(blocked = true), PhoneTrust.AUTONOMOUS))
+        assertFalse(PhonePolicy.usable(screen.copy(sensitive = true), PhoneTrust.AUTONOMOUS))
+        assertTrue(PhonePolicy.usable(screen, PhoneTrust.AUTONOMOUS))
+        // A protected package name is no wall for an autonomous run, but it still is for the others.
+        val bank = screen.copy(packageName = "com.example.banking.app")
+        assertTrue(PhonePolicy.usable(bank, PhoneTrust.AUTONOMOUS))
+        assertFalse(PhonePolicy.usable(bank, PhoneTrust.FULL_INPUT))
+    }
+
     @Test fun `wire marks the autonomous level and reports checked and truncated nodes`() {
         val task = listOf(PhoneTurn("user", "Задача", isCurrentTask = true))
         val auto = PhoneWire.messages(task, screen, null, true, false, PhoneTrust.AUTONOMOUS)
