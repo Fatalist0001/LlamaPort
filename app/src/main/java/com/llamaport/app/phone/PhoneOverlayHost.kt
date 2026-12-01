@@ -378,7 +378,7 @@ internal class PhoneOverlayHost(
                         if (window === p && p.farewell == null && !editing && ready() && s.runId == run && s.phase == PhonePhase.PAUSED && !s.busyQuestion) coordinator.resume()
                     }
                 } else {
-                    Text(if (state.busyQuestion) "Отвечаю" else when (state.phase) {
+                    val label = if (state.busyQuestion) "Отвечаю" else when (state.phase) {
                         PhonePhase.IDLE -> "Подготовка"
                         PhonePhase.RUNNING -> "В работе"
                         PhonePhase.PAUSED -> "На паузе"
@@ -386,7 +386,9 @@ internal class PhoneOverlayHost(
                         PhonePhase.FINISHED -> "Готово"
                         PhonePhase.STOPPED -> "Остановлено"
                         PhonePhase.FAILED -> "Ошибка"
-                    }, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                    }
+                    Text(if (state.trust == PhoneTrust.AUTONOMOUS) "АВТО · $label" else label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium,
+                        color = if (state.trust == PhoneTrust.AUTONOMOUS) palette.error else palette.textSecondary)
                 }
             }
             when {

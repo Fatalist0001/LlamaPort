@@ -110,6 +110,10 @@ internal object PhoneWire {
             append("Tools: open_app(target), global_action(operation: ${globals.joinToString("/")}), read_screen(), node_action(stamp, node as integer, operation as listed, optional text). ")
             if (vision) append("take_screenshot() is optional for missing visual context. ")
             append("Trust: ${trust.name}. Use only freshly observed nodes. Never guess coordinates, chain future clicks, or blindly retry an uncertain action. If a step requires a human, say so. A successful dispatch is not proof the intended result occurred: check the next observation. Do not claim content beyond what was visible.")
+            if (trust == PhoneTrust.AUTONOMOUS) {
+                append(" No confirmation will be requested, so carry the task through on your own instead of pausing to ask. ")
+                append("Irreversible steps — sending a message, deleting, paying, calling, changing a setting — must still be verified against the current screen first: read the recipient, the text and the control before clicking it.")
+            }
         }
         messages.put(message("system", system))
         // Archived tasks are context, never the goal to resume. The current task is pinned

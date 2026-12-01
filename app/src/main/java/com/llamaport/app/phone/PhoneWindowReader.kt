@@ -23,8 +23,13 @@ internal val phoneNodeActions = mapOf(
     "set_progress" to AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id,
 )
 
-/** Obtains node handles for one synchronous snapshot/dispatch only. No event payload is retained. */
-internal class PhoneWindowReader(private val service: AccessibilityService) {
+/** Obtains node handles for one synchronous snapshot/dispatch only. No event payload is retained.
+ * [trustOf] lets autonomous runs enter an app that a name-based rule would otherwise refuse; screens
+ * actually holding secrets stay unreadable in every mode. */
+internal class PhoneWindowReader(
+    private val service: AccessibilityService,
+    private val trustOf: () -> PhoneTrust = { PhoneTrust.READ_ONLY },
+) {
     private val seed = ByteArray(16).also { SecureRandom().nextBytes(it) }
     private val launcherPackage = runCatching {
         service.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
@@ -124,7 +129,12 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
             if (pkg == service.packageName) return@windows block(PhoneScreen(digest.finish(), w.id, pkg, "own", emptyList(), sensitive = true), null)
             val title = w.title?.toString().orEmpty()
             digest.add(title)
-            if ((w.type == AWindow.TYPE_SYSTEM && !platformWindowOwner(pkg)) || PhoneSurfaceRules.protectedPackage(pkg) || PhoneSurfaceRules.systemGate(title) || PhoneSurfaceRules.sensitiveMarker(title)) {
+            val autonomous = trustOf() == PhoneTrust.AUTONOMOUS
+            // A package *name* like "bank" or "wallet" no longer closes a whole app for an
+            // autonomous run; a window whose title or content names a secret still does.
+            if ((w.type == AWindow.TYPE_SYSTEM && !platformWindowOwner(pkg)) ||
+                (!autonomous && PhoneSurfaceRules.protectedPackage(pkg)) ||
+                PhoneSurfaceRules.systemGate(title) || PhoneSurfaceRules.sensitiveMarker(title)) {
                 return@windows block(protected(), null)
             }
             val isSystem = pkg == "android" || pkg == "com.android.settings" || pkg == "com.android.systemui" || w.type == AWindow.TYPE_SYSTEM

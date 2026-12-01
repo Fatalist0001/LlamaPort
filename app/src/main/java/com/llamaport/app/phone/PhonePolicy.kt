@@ -93,7 +93,20 @@ internal object PhonePolicy {
             !PhoneSurfaceRules.protectedPackage(screen.packageName)
     }
 
+    /** Whether the run may use this observation at all. Autonomous mode still refuses a window
+     * the reader could not describe, or one holding secrets that are never sent to a provider. */
+    fun usable(screen: PhoneScreen, trust: PhoneTrust): Boolean =
+        if (trust == PhoneTrust.AUTONOMOUS) !screen.blocked && !screen.sensitive && screen.stamp.isNotBlank()
+        else safe(screen)
+
     fun evaluate(config: PhoneConfig, action: PhoneAction, screen: PhoneScreen): PhoneRule {
+        if (config.trust == PhoneTrust.AUTONOMOUS) {
+            // Autonomous mode: no confirmation, no read-only limit, no app-level restriction. The
+            // bridge still validates the exact target before touching Android, so a stale or
+            // unavailable node is rejected there rather than here.
+            return if (usable(screen, PhoneTrust.AUTONOMOUS)) PhoneRule.Allow
+            else PhoneRule.Manual("Экран недоступен для чтения или содержит секреты. Продолжите вручную.")
+        }
         if (!safe(screen)) return PhoneRule.Manual("Защищённый или недоступный экран. Продолжите вручную.")
         when (action.name) {
             "open_app" -> return if (PhoneSurfaceRules.protectedPackage(action.target) || sensitive(action.target)) {

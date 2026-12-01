@@ -70,6 +70,22 @@ class PhonePolicyTest {
         }
     }
 
+
+    @Test fun `autonomous mode never asks and never limits the level`() {
+        val auto = read.copy(trust = PhoneTrust.AUTONOMOUS)
+        // The very action read-only refuses, and the one full input would confirm, are both free.
+        assertEquals(PhoneRule.Allow, PhonePolicy.evaluate(auto, click, screen))
+        assertEquals(PhoneRule.Allow, PhonePolicy.evaluate(auto, click.copy(operation = "set_text", node = 2, text = "готоtext"), screen))
+        val send = button.copy(label = "Отправить")
+        assertEquals(PhoneRule.Allow, PhonePolicy.evaluate(auto, click, screen.copy(nodes = listOf(send, draft, recipient))))
+        for (action in listOf(PhoneAction("read_screen"), PhoneAction("take_screenshot"), PhoneAction("open_app", target = "com.example.bank"))) {
+            assertEquals(PhoneRule.Allow, PhonePolicy.evaluate(auto, action, screen))
+        }
+        // An unreadable window and a screen that actually holds secrets still stop the step.
+        assertTrue(PhonePolicy.evaluate(auto, click, screen.copy(blocked = true)) is PhoneRule.Manual)
+        assertTrue(PhonePolicy.evaluate(auto, click, screen.copy(sensitive = true)) is PhoneRule.Manual)
+    }
+
     @Test fun `blocked and sensitive screens cannot be read navigated or captured`() {
         for (bad in listOf(screen.copy(blocked = true), screen.copy(sensitive = true), screen.copy(surface = "protected"), screen.copy(packageName = "com.android.permissioncontroller"))) {
             assertFalse(PhonePolicy.safe(bad))

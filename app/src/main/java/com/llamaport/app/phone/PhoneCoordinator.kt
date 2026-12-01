@@ -78,7 +78,7 @@ internal class PhoneCoordinator(
         val r = Run(config, brain, task.trim(), d)
         r.prior += history.filter { it.role == "user" || it.role == "assistant" }.takeLast(8).map { it.copy(text = it.text.take(2000)) }
         run = r
-        mutable.value = PhoneState(connected = true, phase = PhonePhase.RUNNING, sessionId = config.sessionId, runId = r.id, bubble = "Подключаю управление…")
+        mutable.value = PhoneState(connected = true, phase = PhonePhase.RUNNING, sessionId = config.sessionId, runId = r.id, bubble = "Подключаю управление…", trust = config.trust)
         event(r, "user", r.task)
         if (run !== r) return false
         if (!runCatching { d.showControls() }.getOrDefault(false)) {
@@ -240,7 +240,7 @@ internal class PhoneCoordinator(
         log("observe pkg=${observed.packageName} surface=${observed.surface} nodes=${observed.nodes.size} blocked=${observed.blocked} sensitive=${observed.sensitive} truncated=${observed.truncated} settling=$settling")
         if (!current(w)) return null
         if (settling && observed.surface == "unavailable" && observed.nodes.isEmpty()) return null
-        if (!PhonePolicy.safe(observed)) {
+        if (!PhonePolicy.usable(observed, w.run.config.trust)) {
             finish(w.run, PhonePhase.STOPPED, "Защищённый или недоступный экран. Управление завершено."); return null
         }
         return observed

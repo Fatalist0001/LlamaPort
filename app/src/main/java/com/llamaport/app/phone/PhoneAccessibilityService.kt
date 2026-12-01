@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 /** This service is bound exclusively by Android. Enabling it never starts a task. */
 internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
     private val coordinator by lazy { PhoneRuntime.of(this).coordinator }
-    private val reader by lazy { PhoneWindowReader(this) }
+    private val reader by lazy { PhoneWindowReader(this) { coordinator.state.value.trust } }
     private var overlay: PhoneOverlayHost? = null
     private var connected = false
     private var everReady = false
@@ -104,8 +104,11 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
 
     override fun act(action: PhoneAction, expected: PhoneScreen): PhoneResult {
         val bounds = boundsForRead() ?: return deny()
+        // Clipped labels only make an approval prompt unreliable. Autonomous mode shows no prompt,
+        // so it may act on such a row; a tree that could not be read at all is still refused.
+        val autonomous = coordinator.state.value.trust == PhoneTrust.AUTONOMOUS
         val safeIfClipped = action.name == "open_app" || action.name == "global_action" || (action.name == "node_action" && action.operation in setOf("scroll_forward", "scroll_backward"))
-        if (coordinator.state.value.phase != PhonePhase.RUNNING || expected.blocked || (expected.truncated && !safeIfClipped)) return deny()
+        if (coordinator.state.value.phase != PhonePhase.RUNNING || expected.blocked || (expected.truncated && !safeIfClipped && !autonomous)) return deny()
         if (action.name == "node_action" && (action.stamp.isBlank() || action.stamp != expected.stamp || expected.sensitive)) return deny()
         // Bind to an exported MAIN/LAUNCHER component, not a URI, hidden activity or arbitrary intent.
         val launch = if (action.name == "open_app") {
@@ -113,7 +116,7 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
         } else null
         return runCatching {
             reader.snapshot(bounds, if (action.name == "node_action") action.node else -1) { actual, node ->
-                if (!same(expected, actual) || (actual.truncated && !safeIfClipped) || !unlocked() || coordinator.state.value.phase != PhonePhase.RUNNING || overlay?.ready() != true) return@snapshot deny()
+                if (!same(expected, actual) || (actual.truncated && !safeIfClipped && !autonomous) || !unlocked() || coordinator.state.value.phase != PhonePhase.RUNNING || overlay?.ready() != true) return@snapshot deny()
                 when (action.name) {
                     "open_app" -> {
                         if (launch == null) return@snapshot deny()
@@ -184,7 +187,12 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
         var published = false
         try {
             if (!valid() || (legacy && before != fence())) return@withContext null
-            if (legacy && !host.approveImage(image) { active() && connected && unlocked() && coordinator.state.value.phase == PhonePhase.RUNNING }) return@withContext null
+            // Android 11–13 has no per-window capture, so the exact cropped bytes are shown to the
+            // user first. An autonomous run has nobody to tap that prompt, and the run-level consent
+            // already covers screen transfer, so it proceeds without the per-frame confirmation.
+            if (legacy && coordinator.state.value.trust != PhoneTrust.AUTONOMOUS &&
+                !host.approveImage(image) { active() && connected && unlocked() && coordinator.state.value.phase == PhonePhase.RUNNING }
+            ) return@withContext null
             if (!valid() || (legacy && before != fence())) return@withContext null
             published = true
             image

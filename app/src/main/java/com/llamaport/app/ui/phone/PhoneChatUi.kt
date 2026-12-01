@@ -64,6 +64,7 @@ import com.llamaport.app.ui.components.ObsidianButtonStyle
 import com.llamaport.app.ui.glass.LiquidBottomSheet
 import com.llamaport.app.ui.glass.LiquidCustomDialog
 import com.llamaport.app.ui.theme.MonoBody
+import com.llamaport.app.ui.theme.MonoSmall
 import com.llamaport.app.ui.theme.ObsidianTheme
 import com.llamaport.app.ui.theme.PillShape
 
@@ -188,6 +189,9 @@ private fun ConsentForm(
     // Consent survives a brief service blink: the Start button is already gated on `problem`,
     // and re-ticking the box on every reconnect would look like the app lost the user's choice.
     var consent by remember(task, trust, images) { mutableStateOf(false) }
+    // A dangerous level is never one tap away: it needs its own acknowledgement, which is dropped
+    // again the moment the user switches the level back.
+    var autonomousAck by remember(trust) { mutableStateOf(false) }
     var settingsError by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val p = ObsidianTheme.palette
@@ -244,6 +248,12 @@ private fun ConsentForm(
                 trust == PhoneTrust.READ_ONLY) { consent = false; trust = PhoneTrust.READ_ONLY }
             TrustChoice("Полный ввод", "В том числе нажатия и ввод текста. Перед необратимым действием проверьте точное приложение, цель, получателя и содержимое. Разрешение даётся отдельно на один шаг.",
                 trust == PhoneTrust.FULL_INPUT) { consent = false; trust = PhoneTrust.FULL_INPUT }
+            TrustChoice("Автономный режим — опасно", "Агент действует сам, без подтверждений: отправляет сообщения от вашего имени, удаляет данные, меняет настройки, может оформить покупку или позвонить. Уровень чтения при этом не ограничивает.",
+                trust == PhoneTrust.AUTONOMOUS) { consent = false; trust = PhoneTrust.AUTONOMOUS }
+        }
+        if (trust == PhoneTrust.AUTONOMOUS) {
+            Note("Оставьте телефон под наблюдением: остановить агента можно только кнопкой «Стоп» рядом с роботом.", error = true)
+            CheckLine("Понимаю риск и разрешаю агенту действовать без подтверждений.", autonomousAck) { autonomousAck = it }
         }
         Hairline()
         if (request.offersImages) {
@@ -256,15 +266,16 @@ private fun ConsentForm(
                 else "Снимки отключены: приём изображений не подтверждён для этой модели. Доступен текст экрана.")
         }
         Hairline()
+        val allowed = consent && problem == null && (trust != PhoneTrust.AUTONOMOUS || autonomousAck)
         CheckLine("Разрешаю передавать указанные данные этому провайдеру с выбранными правами только для этой задачи.", consent,
             enabled = problem == null) { consent = it }
         if (problem != null) Note(problem, error = true)
         ObsidianButton("Начать задачу", {
-            if (consent && problem == null) {
+            if (allowed) {
                 consent = false
                 onStart(task, trust, images && request.offersImages)
             }
-        }, enabled = consent && problem == null)
+        }, enabled = allowed)
         ObsidianButton("Отмена", onDismiss, style = ObsidianButtonStyle.Ghost)
     }
 }
@@ -352,7 +363,12 @@ internal fun PhoneRunDock(coordinator: PhoneCoordinator, phoneState: State<Phone
             PhonePhase.PAUSED -> if (phone.busyQuestion) "На паузе · ответ на вопрос" else "На паузе"
             else -> "Задача выполняется"
         }
-        Eyebrow(phase)
+        Eyebrow(if (phone.trust == PhoneTrust.AUTONOMOUS) "$phase · автономно" else phase,
+            color = if (phone.trust == PhoneTrust.AUTONOMOUS) ObsidianTheme.palette.error else ObsidianTheme.palette.textMuted)
+        if (phone.trust == PhoneTrust.AUTONOMOUS) {
+            Text("БЕЗ ПОДТВЕРЖДЕНИЙ · отправка, удаление и покупки выполняются сразу",
+                style = MonoSmall, color = ObsidianTheme.palette.error)
+        }
         Text(if (inChat) phone.bubble else "Открывается чат задачи…", style = MaterialTheme.typography.bodySmall,
             color = ObsidianTheme.palette.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

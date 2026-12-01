@@ -1,7 +1,10 @@
 package com.llamaport.app.phone
 
-/** Capability is granted to a single visible run, never to a model or a package globally. */
-internal enum class PhoneTrust { READ_ONLY, FULL_INPUT }
+/** Capability is granted to a single visible run, never to a model or a package globally.
+ *
+ * [AUTONOMOUS] removes both the read-only limits and every confirmation: the run keeps acting on
+ * its own. It is a deliberate, per-run choice, and the panic Stop stays the only control. */
+internal enum class PhoneTrust { READ_ONLY, FULL_INPUT, AUTONOMOUS }
 internal enum class PhonePhase { IDLE, RUNNING, PAUSED, CONFIRMING, FINISHED, STOPPED, FAILED }
 
 internal data class PhoneConfig(
@@ -20,6 +23,8 @@ internal data class PhoneState(
     val confirmation: String? = null,
     val approvalId: Long = 0,
     val busyQuestion: Boolean = false,
+    /** Level this run was started with; shown by the overlay and consulted by the bridge. */
+    val trust: PhoneTrust = PhoneTrust.READ_ONLY,
 ) {
     val active: Boolean get() = phase == PhonePhase.RUNNING || phase == PhonePhase.PAUSED || phase == PhonePhase.CONFIRMING
 }
