@@ -87,8 +87,10 @@ internal object PhonePolicy {
         if (screen.surface == "own" || screen.packageName == "com.llamaport.app") {
             return screen.surface == "own" && screen.packageName == "com.llamaport.app" && screen.nodes.isEmpty()
         }
-        return !screen.sensitive && screen.surface in setOf("app", "system", "launcher") && !PhoneSurfaceRules.protectedPackage(screen.packageName) &&
-            screen.nodes.none { sensitive(it.role) || sensitive(it.label) }
+        // Labels of individual nodes are not a screen-level verdict: the reader already censors a
+        // node whose own text names a secret, and evaluate() re-checks the target before acting.
+        return !screen.sensitive && screen.surface in setOf("app", "system", "launcher") &&
+            !PhoneSurfaceRules.protectedPackage(screen.packageName)
     }
 
     fun evaluate(config: PhoneConfig, action: PhoneAction, screen: PhoneScreen): PhoneRule {

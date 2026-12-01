@@ -71,7 +71,9 @@ internal data class PhoneAction(
     val text: String = "",
     val stamp: String = "",
 )
-internal data class PhoneResult(val ok: Boolean, val message: String)
+/** [dispatched] tells "nothing reached Android" (the model may correct itself) from an
+ * uncertain outcome after a real dispatch, which must never be retried automatically. */
+internal data class PhoneResult(val ok: Boolean, val message: String, val dispatched: Boolean = true)
 
 /** All device dispatches and run-state transitions happen on the main thread. */
 internal interface PhoneDevice {
@@ -84,6 +86,10 @@ internal interface PhoneDevice {
     fun act(action: PhoneAction, expected: PhoneScreen): PhoneResult
     suspend fun capture(expected: PhoneScreen, active: () -> Boolean): PhoneImage?
 }
+
+/** The model backend itself failed (network, quota, provider error). Nothing was observed or
+ * dispatched, so the run pauses with an explanation instead of failing silently. */
+internal class PhoneBrainException(message: String) : Exception(message)
 
 internal interface PhoneBrain {
     suspend fun reply(history: List<PhoneTurn>, screen: PhoneScreen?, image: PhoneImage?, allowActions: Boolean, active: () -> Boolean): String

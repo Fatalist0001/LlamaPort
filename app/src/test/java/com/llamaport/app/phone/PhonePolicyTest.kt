@@ -71,12 +71,17 @@ class PhonePolicyTest {
     }
 
     @Test fun `blocked and sensitive screens cannot be read navigated or captured`() {
-        for (bad in listOf(screen.copy(blocked = true), screen.copy(sensitive = true), screen.copy(surface = "protected"), screen.copy(nodes = listOf(draft.copy(label = "Одноразовый код"))), screen.copy(packageName = "com.android.permissioncontroller"))) {
+        for (bad in listOf(screen.copy(blocked = true), screen.copy(sensitive = true), screen.copy(surface = "protected"), screen.copy(packageName = "com.android.permissioncontroller"))) {
             assertFalse(PhonePolicy.safe(bad))
             for (action in listOf(click, PhoneAction("open_app", target = "other"), PhoneAction("read_screen"), PhoneAction("take_screenshot"))) {
                 assertTrue(PhonePolicy.evaluate(full, action, bad) is PhoneRule.Manual)
             }
         }
+        // One label naming a secret is not a screen-level verdict: the reader censors that node,
+        // and the target itself still cannot be acted on.
+        val withSecretLabel = screen.copy(nodes = listOf(button, draft, recipient.copy(label = "Одноразовый код")))
+        assertTrue(PhonePolicy.safe(withSecretLabel))
+        assertTrue(PhonePolicy.evaluate(full, click.copy(node = 3), withSecretLabel) is PhoneRule.Manual)
         assertTrue(PhonePolicy.evaluate(read, PhoneAction("take_screenshot"), screen) is PhoneRule.Manual)
         assertEquals(PhoneRule.Allow, PhonePolicy.evaluate(full, PhoneAction("take_screenshot"), screen))
     }

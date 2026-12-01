@@ -83,8 +83,11 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
         for (cover in all.sortedByDescending { it.layer }) {
             if (cover.id == ours.id || cover.id == base.id || cover.layer <= base.layer || !Rect.intersects(cover.rect(), frame)) continue
             if (cover.type == AWindow.TYPE_INPUT_METHOD) continue // clip covered app material, never inspect keyboard text
+            // System bars, gesture strips and cutout insets are TYPE_SYSTEM windows that do not
+            // belong to systemui and carry no app content. Their pixels stay censored below, but
+            // refusing to read at all would make the agent useless on gesture navigation devices.
+            if (isChrome(cover.rect(), frame)) continue
             if (cover.type == AWindow.TYPE_SYSTEM && systemUi(cover)) {
-                if (isChrome(cover.rect(), frame)) continue
                 // Expanded shade can be topmost while Android's active bit still points through it.
                 val metadata = cover.title?.toString().orEmpty().lowercase()
                 if (listOf("notificationshade", "notification shade", "quicksettings", "quick settings", "statusbar", "панель уведомлений").any { it in metadata }) return cover
@@ -98,8 +101,10 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
         val ours = all.singleOrNull { ownOverlay(it, bounds) } ?: return@windows false
         val w = target(all, ours) ?: return@windows false
         if (w.id != id) return@windows false
-        all.none { top -> top.id != w.id && top.id != ours.id && top.layer >= w.layer && Rect.intersects(top.rect(), w.rect()) &&
-            !(top.type == AWindow.TYPE_SYSTEM && systemUi(top) && isChrome(top.rect(), w.rect())) }
+        all.none { top ->
+            top.id != w.id && top.id != ours.id && top.layer >= w.layer && Rect.intersects(top.rect(), w.rect()) &&
+                top.type != AWindow.TYPE_INPUT_METHOD && !isChrome(top.rect(), w.rect())
+        }
     }
 
     fun <T> snapshot(overlay: Rect, wantedId: Int = -1, block: (PhoneScreen, ANode?) -> T): T = windows { all ->
@@ -130,13 +135,19 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
             var truncated = false
             var clippedLabel = false
             var guardedLeaves = 0
+            var checkables = 0 // a switch inside a row turns it into a value change, not navigation
             val maxRowHeight = (128 * service.resources.displayMetrics.density).toInt()
             val started = SystemClock.uptimeMillis()
             // Our trusted controls are a *different* window. Preview/consent expansion cannot
             // renumber, censor or invalidate nodes in the selected target window. Dispatch uses a
             // verified target-window node, never a coordinate that could hit the Stop button.
-            val externalCovers = all.filter { isExternalCover(it.id, it.layer, w.id, w.layer, ours.id) }.map { it.rect() }
-            val obscurers = externalCovers
+            val external = all.filter { isExternalCover(it.id, it.layer, w.id, w.layer, ours.id) }
+            val externalCovers = external.map { it.rect() }
+            // Transparent system chrome (status bar, gesture strips, cutout insets) sits above the
+            // app but hides almost nothing. Treating it as an obscurer blanked labels near the edges
+            // and made the screen identity flicker between reads, so only a node *fully* under a
+            // cover is skipped; partial overlaps are censored by real foreign windows alone.
+            val obscurers = external.filterNot { isChrome(it.rect(), w.rect()) }.map { it.rect() }
             // Window-type, geometry and topmost ownership belong to the observation as well.
             digest.add(externalCovers)
             fun visit(n: ANode, depth: Int, index: Int, protectedAncestor: Boolean, parent: String) {
@@ -152,6 +163,7 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
                 val clazz = n.className?.toString().orEmpty()
                 val role = clazz.substringAfterLast('.').take(64)
                 val viewId = n.viewIdResourceName.orEmpty()
+                if (n.isCheckable) checkables++
                 val input = n.inputType
                 val variation = input and InputType.TYPE_MASK_VARIATION
                 val passwordInput = when (input and InputType.TYPE_MASK_CLASS) {
@@ -169,8 +181,14 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
                 val text = field(n.text); val description = field(n.contentDescription); val hint = field(n.hintText)
                 val state = if (Build.VERSION.SDK_INT >= 30) field(n.stateDescription) else ""
                 val allText = listOf(viewId.substringAfterLast('/'), hint, description, text, state).joinToString(" ")
-                if (PhoneSurfaceRules.sensitiveMarker(allText)) { sensitive = true; return }
-                val forbidden = protectedAncestor || PhoneSurfaceRules.forbiddenControl(allText)
+                // A secret keyword inside an ordinary label ("Biometrics and passwords" on the
+                // Settings home) censors that node only. Blocking the whole window there made every
+                // ordinary settings page unreadable, while the real gate is a password field or a
+                // structural identifier — both already handled above and below.
+                val secretLabel = PhoneSurfaceRules.sensitiveMarker(
+                    listOf(hint, description, text, state).joinToString(" "),
+                )
+                val forbidden = protectedAncestor || secretLabel || PhoneSurfaceRules.forbiddenControl(allText)
                 if (forbidden) {
                     guardedLeaves++
                     val pageTitle = n.viewIdResourceName?.substringAfterLast('/') in setOf("action_bar_title", "toolbar_title", "collapsing_toolbar_title") || (Build.VERSION.SDK_INT >= 28 && n.isHeading)
@@ -186,11 +204,18 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
                 val semanticSurface = if (surface == "system" && w.type != AWindow.TYPE_SYSTEM && pkg != "com.android.systemui") "settings" else surface
                 val semantic = PhoneSurfaceRules.navRole(semanticSurface, clazz, viewId, hintRole, parent, n.collectionItemInfo != null,
                     names, n.isEditable, n.isCheckable)
-                digest.add(depth, index, n.childCount, clazz, viewId, if (Build.VERSION.SDK_INT >= 33) n.uniqueId else "", box, text, description, hint, state,
+                // The stamp identifies the screen for actions, so it must not be invalidated by live
+                // text: clocks, timers and counters tick between two reads. Digits of everything that
+                // is not an editor are dropped, while an editor keeps its exact draft (the one value
+                // a write approval is bound to). Geometry is rounded to absorb animation jitter.
+                fun stable(value: String) = if (n.isEditable) value else value.filterNot(Char::isDigit)
+                val stableBox = Rect(box.left and -8, box.top and -8, (box.right + 7) and -8, (box.bottom + 7) and -8)
+                digest.add(depth, index, n.childCount, clazz, viewId, if (Build.VERSION.SDK_INT >= 33) n.uniqueId else "", stableBox,
+                    stable(text), stable(description), stable(hint), stable(state),
                     n.isEnabled, n.isEditable, n.isCheckable, n.isChecked, n.isSelected, n.isFocused, range?.min, range?.max, range?.current, semantic, names.sorted())
                 // If a label is even partially covered do not publish it. A large, partially overlapping
                 // scroll container may safely expose its scroll operation, but never a covered click.
-                val material = sequenceOf(text, description, hint, state).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                val material = if (secretLabel) "" else sequenceOf(text, description, hint, state).filter { it.isNotBlank() }.distinct().joinToString(" · ")
                 if (material.length > 320 || (overlap && material.isNotBlank())) clippedLabel = true
                 val label = if (overlap) "" else material.take(320)
                 val shown = if (overlap) names.filterTo(linkedSetOf()) { it.startsWith("scroll_") && obscurers.none { area -> area.contains(box) } } else names
@@ -202,6 +227,7 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
                         inputValue = text.takeIf { n.isEditable && !n.isShowingHintText && !overlap && it.length <= 2000 })
                     if (id == wantedId && !forbidden && !box.isEmpty && shown.isNotEmpty()) candidate = ANode.obtain(n)
                 }
+                val checkablesBefore = checkables
                 val nextParent = PhoneSurfaceRules.navContext(clazz, viewId, n.collectionInfo != null, parent)
                 for (i in 0 until n.childCount) {
                     if (sensitive || truncated) break
@@ -211,12 +237,25 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
                 }
                 // Notification and conversation rows often delegate the actual click to their parent,
                 // while issuer/recipient and preview live in child TextViews. Never borrow a reply button's label.
-                if (semantic != null && shown.isNotEmpty() && !overlap && label.isBlank() && nodes.size > subtreeStart + 1) {
+                if (shown.isNotEmpty() && !overlap && label.isBlank() && nodes.size > subtreeStart + 1) {
+                    // A clickable container (a settings row, a chat row) often has no text of its
+                    // own: the visible title lives in its children. Borrow only static text — never
+                    // an editor or another control — so the row reaches the model with a real label.
                     val local = nodes.subList(subtreeStart + 1, nodes.size).asSequence()
                         .filter { !it.editable && it.actions.isEmpty() && it.label.isNotBlank() }
                         .map { it.label }.distinct().joinToString(" · ")
                     if (local.length > 320) clippedLabel = true
-                    nodes[subtreeStart] = nodes[subtreeStart].copy(label = local.take(320))
+                    if (local.isNotBlank()) nodes[subtreeStart] = nodes[subtreeStart].copy(label = local.take(320))
+                }
+                // A clickable list row whose subtree carries a chevron opens another screen: that is
+                // navigation, not a value change, and the read-only level may follow it. A row with a
+                // switch or an editor never qualifies, so read-only still cannot change anything.
+                if (!forbidden && !overlap && "click" in shown && !n.isEditable && !n.isCheckable &&
+                    checkables == checkablesBefore && (parent == "collection" || n.collectionItemInfo != null) &&
+                    nodes.size > subtreeStart && nodes[subtreeStart].label.isNotBlank()) {
+                    // A plain list row opens something. A row holding a switch or an editor changes a
+                    // value instead, so it never becomes navigation and read-only cannot flip it.
+                    nodes[subtreeStart] = nodes[subtreeStart].copy(role = "ListEntry", navigation = true)
                 }
                 // A sensitive link's clickable parent or adjacent switch is not a back door to the same action.
                 if (guardedLeaves > beforeGuarded && !box.isEmpty && box.height() <= maxRowHeight) {
@@ -226,7 +265,10 @@ internal class PhoneWindowReader(private val service: AccessibilityService) {
             visit(root, 0, 0, false, "")
             digest.add(truncated, clippedLabel)
             // Bind the published ids/actions as well: moving a control can hide a row and renumber its siblings.
-            if (!sensitive && !truncated) for (node in nodes) digest.add(node.id, node.label, node.role, node.actions.sorted(), node.navigation)
+            if (!sensitive && !truncated) for (node in nodes) {
+                val binds = if (node.editable) node.label else node.label.filterNot(Char::isDigit)
+                digest.add(node.id, binds, node.role, node.actions.sorted(), node.navigation, node.editable)
+            }
             if (sensitive) block(protected(), null) else if (truncated) {
                 // No observed text, photo or node dispatch from a tree that could contain an unseen secret.
                 block(PhoneScreen(digest.finish(), w.id, pkg, surface, emptyList(), truncated = true), null)

@@ -97,8 +97,10 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
         val bounds = boundsForRead() ?: return reader.unavailable()
         return runCatching { reader.snapshot(bounds) { screen, _ -> screen } }.getOrElse { reader.unavailable() }
     }
-    private fun same(a: PhoneScreen, b: PhoneScreen) = !a.blocked && a.stamp.isNotBlank() && a == b
-    private fun deny() = PhoneResult(false, "Действие недоступно или экран изменился; требуется новый обзор.")
+    private fun same(a: PhoneScreen, b: PhoneScreen) = !a.blocked && !b.blocked && a.stamp.isNotBlank() &&
+        a.stamp == b.stamp && a.windowId == b.windowId && a.packageName == b.packageName && a.surface == b.surface
+    /** Nothing was sent to Android, so the model may look again and correct itself. */
+    private fun deny() = PhoneResult(false, "Действие недоступно или экран изменился; требуется новый обзор.", dispatched = false)
 
     override fun act(action: PhoneAction, expected: PhoneScreen): PhoneResult {
         val bounds = boundsForRead() ?: return deny()
@@ -106,7 +108,9 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
         if (coordinator.state.value.phase != PhonePhase.RUNNING || expected.blocked || (expected.truncated && !safeIfClipped)) return deny()
         if (action.name == "node_action" && (action.stamp.isBlank() || action.stamp != expected.stamp || expected.sensitive)) return deny()
         // Bind to an exported MAIN/LAUNCHER component, not a URI, hidden activity or arbitrary intent.
-        val launch = if (action.name == "open_app") resolveLaunch(action.target) ?: return PhoneResult(false, "Приложение не найдено или название неоднозначно.") else null
+        val launch = if (action.name == "open_app") {
+            resolveLaunch(action.target) ?: return PhoneResult(false, "Приложение не найдено или название неоднозначно.", dispatched = false)
+        } else null
         return runCatching {
             reader.snapshot(bounds, if (action.name == "node_action") action.node else -1) { actual, node ->
                 if (!same(expected, actual) || (actual.truncated && !safeIfClipped) || !unlocked() || coordinator.state.value.phase != PhonePhase.RUNNING || overlay?.ready() != true) return@snapshot deny()
@@ -148,7 +152,9 @@ internal class PhoneAccessibilityService : AccessibilityService(), PhoneDevice {
             }
         }.getOrElse { deny() }
     }
-    private fun requested(ok: Boolean) = if (ok) PhoneResult(true, "Android принял запрос; результат нужно проверить по экрану.") else deny()
+    private fun requested(ok: Boolean) = if (ok) {
+        PhoneResult(true, "Android принял запрос; результат нужно проверить по экрану.", dispatched = true)
+    } else deny()
 
     private fun resolveLaunch(raw: String): ComponentName? = runCatching {
         val target = raw.trim().takeIf { it.isNotEmpty() && it.length <= 128 } ?: return null

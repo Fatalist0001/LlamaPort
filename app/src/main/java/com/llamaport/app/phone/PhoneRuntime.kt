@@ -21,7 +21,9 @@ import java.util.UUID
 internal class PhoneRuntime private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val journal = PhoneJournal(File(context.noBackupFilesDir, "phone-chats"), scope)
-    val coordinator = PhoneCoordinator(scope, journal::record, journal::checkpoint)
+    val coordinator = PhoneCoordinator(scope, journal::record, journal::checkpoint) { message ->
+        android.util.Log.i("PhoneA11y", message)
+    }
 
     companion object {
         @Volatile private var instance: PhoneRuntime? = null

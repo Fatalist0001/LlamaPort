@@ -103,7 +103,11 @@ class PhoneCoordinatorTest {
     @Test fun `own empty shell launches resolved app then replays marked call before actual result`() {
         val r = rig(screen.copy(packageName = "com.llamaport.app", surface = "own", nodes = emptyList(), sensitive = true))
         r.device.perform = { r.device.screen = screen; PhoneResult(true, screen.packageName) }
-        r.start(); assertNull(r.requests.single().screen)
+        r.start()
+        // The own window carries no nodes, but it must still reach the model as an observation:
+        // otherwise the model has no idea that it is looking at LlamaPort itself.
+        val own = requireNotNull(r.requests.single().screen)
+        assertEquals("own", own.surface); assertTrue(own.nodes.isEmpty())
         val launch = call("open_app", """{"target":"Private launcher alias"}""")
         r.requests.single().answer(launch)
         val next = r.requests.last(); assertEquals(screen, next.screen)
@@ -146,13 +150,15 @@ class PhoneCoordinatorTest {
         }
     }
 
-    @Test fun `missing Stop or protected surface after model await rejects even a plain final`() {
+    @Test fun `a final answer touches nothing so a lost Stop or protected surface still delivers it`() {
         for (lostStop in listOf(true, false)) {
             val r = rig(); r.start(); val task = r.requests.single()
             if (lostStop) r.device.ready = false else r.device.screen = screen.copy(blocked = true, sensitive = true)
-            task.answer("unverified final"); assertTrue(r.events.last().terminal); assertFalse(r.events.any { it.text == "unverified final" })
+            task.answer("final from the last safe observation")
+            assertEquals("final from the last safe observation", r.events.last { it.terminal }.text)
             assertTrue(r.device.actions.isEmpty()); assertEquals(1, r.requests.size)
         }
+        // A protected screen is never observed into the model in the first place.
         val blocked = rig(screen.copy(sensitive = true)); blocked.start(); assertTrue(blocked.requests.isEmpty())
         assertFalse(blocked.events.any { "Alice" in it.text || "local draft" in it.text })
     }
@@ -221,6 +227,12 @@ class PhoneCoordinatorTest {
         val r = rig(malicious); r.start(); r.requests.single().answer(call("read_screen"))
         assertTrue(r.device.actions.isEmpty()); assertEquals(2, r.requests.size)
         r.requests.last().answer(call("read_screen") + call("open_app", """{"target":"private-name"}"""))
+        // A batch is never executed, and one malformed reply does not kill the run: the model is
+        // asked again for a single call.
+        assertTrue(r.device.actions.isEmpty()); assertEquals(PhonePhase.RUNNING, r.state.phase)
+        assertTrue(r.requests.last().history.any { it.role == "tool" && it.text.contains("не распознан") })
+        r.requests.last().answer("<tool_call>broken</tool_call>")
+        r.requests.last().answer("<tool_call>broken again</tool_call>")
         assertEquals(PhonePhase.FAILED, r.state.phase); assertTrue(r.device.actions.isEmpty()); assertFalse(r.events.any { "private-name" in it.text })
     }
 }

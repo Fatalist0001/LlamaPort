@@ -185,7 +185,9 @@ private fun ConsentForm(
     var task by remember { mutableStateOf(request.initialTask) }
     var trust by remember { mutableStateOf(PhoneTrust.READ_ONLY) }
     var images by remember { mutableStateOf(false) }
-    var consent by remember(task, trust, images, connected, hasAttachments, busy) { mutableStateOf(false) }
+    // Consent survives a brief service blink: the Start button is already gated on `problem`,
+    // and re-ticking the box on every reconnect would look like the app lost the user's choice.
+    var consent by remember(task, trust, images) { mutableStateOf(false) }
     var settingsError by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val p = ObsidianTheme.palette

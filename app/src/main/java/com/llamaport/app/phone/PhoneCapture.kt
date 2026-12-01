@@ -60,9 +60,10 @@ internal class PhoneCapture(private val service: AccessibilityService, private v
                         fullOverlay.union(rect)
                     }
                     AWindow.TYPE_SYSTEM -> {
-                        val r = w.root ?: return@windows null
-                        val systemBar = try { r.packageName?.toString() == "com.android.systemui" } finally { r.recycle() }
-                        if (!systemBar || rect.isEmpty || !displayBox.contains(rect)) return@windows null
+                        // Vendor gesture strips are TYPE_SYSTEM windows owned by "gesture", not
+                        // systemui. Only the structural edge test matters: a thin strip flush with
+                        // a display edge can be cropped around, anything else still fails closed.
+                        if (rect.isEmpty || !displayBox.contains(rect)) return@windows null
                         when (systemBarEdge(size.x, size.y, rect.left, rect.top, rect.right, rect.bottom)) {
                             PhoneBarEdge.TOP -> crop.top = maxOf(crop.top, rect.bottom + margin)
                             PhoneBarEdge.BOTTOM -> crop.bottom = minOf(crop.bottom, rect.top - margin)
