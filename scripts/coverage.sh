@@ -24,7 +24,7 @@ echo "Coverage report: $ROOT/app/build/reports/coverage/test/debug/index.html"
 
 command -v python3 >/dev/null 2>&1 || exit 0
 python3 - "$REPORT" <<'PY'
-import sys, xml.etree.ElementTree as ET, collections
+import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 
 def counter(el, kind):
@@ -36,22 +36,14 @@ def counter(el, kind):
 def pct(missed, covered):
     return 100.0 * covered / (missed + covered) if missed + covered else 100.0
 
+line_m, line_c = counter(root, 'LINE')
+branch_m, branch_c = counter(root, 'BRANCH')
 print(f"{'scope':52} {'lines':>13} {'line%':>7} {'branch%':>8}")
-for kind in ('LINE', 'BRANCH'):
-    m, c = counter(root, kind)
-    if kind == 'LINE':
-        lines = f"{c}/{m + c}"
-    else:
-        print(f"{'TOTAL':52} {lines:>13} {pct(m, c):6.1f}% {pct(m, c):7.1f}%")
-
-packages = collections.defaultdict(lambda: [0, 0, 0, 0])
-for pkg in root.findall('package'):
-    agg = packages[pkg.get('name')]
-    for el in [pkg] + pkg.findall('class'):
-        m, c = counter(el, 'LINE')
-        bm, bc = counter(el, 'BRANCH')
-        agg[0] += m; agg[1] += c; agg[2] += bm; agg[3] += bc
+print(f"{'TOTAL':52} {line_c}/{line_m + line_c:<8} {pct(line_m, line_c):6.1f}% {pct(branch_m, branch_c):7.1f}%")
 print()
-for name, (m, c, bm, bc) in sorted(packages.items(), key=lambda kv: -pct(*kv[1][:2])):
-    print(f"{name:52} {c:6}/{m + c:<6} {pct(m, c):6.1f}% {pct(bm, bc):7.1f}%")
+# A package element already aggregates its classes; counting both would double every number.
+for pkg in sorted(root.findall('package'), key=lambda p: -pct(*counter(p, 'LINE'))):
+    m, c = counter(pkg, 'LINE')
+    bm, bc = counter(pkg, 'BRANCH')
+    print(f"{pkg.get('name'):52} {c:6}/{m + c:<6} {pct(m, c):6.1f}% {pct(bm, bc):7.1f}%")
 PY
