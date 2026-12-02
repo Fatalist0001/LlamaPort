@@ -78,6 +78,9 @@ import kotlin.math.min
 private const val BLUR_DOWNSAMPLE = 0.34f
 private const val BLUR_UPSAMPLE = 1f / BLUR_DOWNSAMPLE
 
+/** Index of refraction of the lens; the reference ships 1.5 (glass). */
+private const val LENS_IOR = 1.5f
+
 internal class LiquidBackdropController(
     val backdropLayer: GraphicsLayer,
     val blurredLayer: GraphicsLayer,
@@ -368,9 +371,8 @@ private class LiquidGlassNode(
     private var coordinates: LayoutCoordinates? = null
     private var lastOffset: Offset = Offset.Unspecified
 
-    private val kyantCache by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) KyantEffectCache() else null
-    }
+    private val lensCache = LensEffectCache()
+    private val lensShaderOrNull by lazy { ExteraLens.createShaderOrNull() }
     private val rimRenderer = GlassRimRenderer()
     private val interactiveShader by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -510,39 +512,36 @@ private class LiquidGlassNode(
         }
 
         var drewGpuBackdrop = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            kyantCache != null &&
-            !KyantShaders.shaderBroken
-        ) {
-            val geom = computeKyantLensGeometry(
-                widthPx = w,
-                heightPx = h,
-                density = density,
-                refractionHeightDp = settings.refractionHeightDp,
-                refractionAmountDp = settings.refractionAmountDp * refractionScale * (1f + 0.25f * pressProgress),
-            )
-            val key = KyantEffectKey.from(
+        val lensShader = lensShaderOrNull
+        if (lensShader != null && !ExteraLens.broken) {
+            val thicknessPx = lensThicknessPx(w, h, density, settings.refractionHeightDp)
+            // The press swell stays a drawn highlight: folding it into the lens
+            // would rebuild the RenderEffect on every animation frame.
+            val intensity = (settings.refractionAmountDp / 32f)
+                .coerceIn(0f, 1.5f) * refractionScale
+            val saturation = if (vibrancy) 1.4f else 1f
+            val key = lensKey(
                 widthPx = w,
                 heightPx = h,
                 padding = padding,
-                blurRadiusPx = 0f,
                 radii = cornerRadii,
-                geometry = geom,
-                depthEffect = settings.depthEffect,
-                dispersion = settings.dispersion,
-                vibrancy = vibrancy,
+                thicknessPx = thicknessPx,
+                intensity = intensity,
+                ior = LENS_IOR,
+                tint = effectiveTint,
+                saturation = saturation,
             )
-            val effect = kyantCache!!.getOrBuild(
+            val effect = lensCache.getOrBuild(
                 key = key,
+                shader = lensShader,
                 widthPx = w,
                 heightPx = h,
-                padding = padding,
-                blurRadiusPx = 0f,
                 radii = cornerRadii,
-                geometry = geom,
-                depthEffect = settings.depthEffect,
-                dispersion = settings.dispersion,
-                vibrancy = vibrancy,
+                thicknessPx = thicknessPx,
+                intensity = intensity,
+                ior = LENS_IOR,
+                tint = effectiveTint,
+                saturation = saturation,
             )
             if (effect != null) {
                 layer!!.record(size = IntSize(recW, recH)) {
@@ -594,8 +593,8 @@ private class LiquidGlassNode(
             }
         }
 
-        // Surface tint overlay (light translucency over refracted background)
-        if (effectiveTint.alpha > 0.005f) {
+        // The lens composites the tint in its own pass; the fallback needs it drawn.
+        if (!drewGpuBackdrop && effectiveTint.alpha > 0.005f) {
             drawRect(color = effectiveTint)
         }
 
