@@ -1302,8 +1302,9 @@ private fun Notice(text: String, color: Color) {
 }
 
 /**
- * Temporary testing controls for Kyant0-style Liquid Glass clarity, highlight
- * and optics, with a live interactive glass preview strip.
+ * The glass section: a live preview strip, the presets and macro slider, and
+ * the full optical set behind the disclosure (tint, blur, lens, rim, light,
+ * grain, performance). Everything applies to the running app immediately.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1458,77 +1459,6 @@ private fun GlassClaritySection(
         )
 
         Spacer(Modifier.height(10.dp))
-        SettingsSlider(
-            label = "Блик",
-            value = glass.rimStrength * 100f,
-            range = 0f..200f,
-            enabled = glass.enabled,
-            display = { "${it.roundToInt()}%" },
-            parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 200f) },
-            onValueChange = { pct ->
-                onUpdateGlass {
-                    it.copy(
-                        preset = GlassPreset.Custom,
-                        rimStrength = roundTo(pct / 100f, 100),
-                    )
-                }
-            },
-        )
-
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Кромка",
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.textPrimary,
-        )
-        Spacer(Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            RimMode.entries.forEach { mode ->
-                ObsidianChip(
-                    text = rimModeLabel(mode),
-                    selected = glass.rimMode == mode,
-                    enabled = glass.enabled,
-                    onClick = { onUpdateGlass { it.copy(rimMode = mode) } },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-        SwitchRow(
-            label = "Свет от наклона",
-            description = "Датчик гравитации двигает блик по кромке",
-            checked = glass.lightMode == GlassLightMode.Sensor,
-            enabled = glass.enabled,
-            onChange = { checked ->
-                onUpdateGlass {
-                    it.copy(lightMode = if (checked) GlassLightMode.Sensor else GlassLightMode.Fixed)
-                }
-            },
-        )
-        if (glass.lightMode == GlassLightMode.Fixed) {
-            Spacer(Modifier.height(10.dp))
-            SettingsSlider(
-                label = "Угол света",
-                value = glass.lightAngleDeg,
-                range = -180f..180f,
-                enabled = glass.enabled,
-                display = { "${it.roundToInt()}°" },
-                parse = { text -> text.trim().removeSuffix("°").toFloatOrNull()?.coerceIn(-180f, 180f) },
-                onValueChange = { value ->
-                    onUpdateGlass {
-                        it.copy(
-                            preset = GlassPreset.Custom,
-                            lightAngleDeg = value.roundToInt().toFloat(),
-                        )
-                    }
-                },
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
         Hairline()
         DetailsToggle(
             expanded = opticsExpanded,
@@ -1540,89 +1470,182 @@ private fun GlassClaritySection(
             exit = disclosureExit(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassSubheader("Основное")
+
                 SettingsSlider(
-                    label = "Размытие",
-                    value = glass.blurRadiusDp,
-                    range = 0f..18f,
+                    label = "Прозрачность",
+                    value = (1f - glass.tintAlpha / 0.85f) * 100f,
+                    range = 0f..100f,
                     enabled = glass.enabled,
-                    display = { "${formatFloat(it, 1)} dp" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 18f) },
-                    decimal = true,
-                    onValueChange = { value ->
+                    display = { "${it.roundToInt()}%" },
+                    parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 100f) },
+                    onValueChange = { pct ->
                         onUpdateGlass {
                             it.copy(
                                 preset = GlassPreset.Custom,
-                                blurRadiusDp = roundTo(value, 10),
+                                tintAlpha = (1f - pct / 100f) * 0.85f,
                             )
                         }
                     },
                 )
                 SettingsSlider(
-                    label = "Высота мениска",
-                    value = glass.refractionHeightDp,
-                    range = 2f..28f,
+                    label = "Размытие",
+                    value = glass.blurRadiusDp,
+                    range = 0f..24f,
+                    enabled = glass.enabled,
+                    display = { formatFloat(it, 1) + " dp" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 24f) },
+                    decimal = true,
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(preset = GlassPreset.Custom, blurRadiusDp = roundTo(value, 10))
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Толщина стекла",
+                    value = glass.thicknessDp,
+                    range = 2f..24f,
                     enabled = glass.enabled,
                     display = { "${it.roundToInt()} dp" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(2f, 28f) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(2f, 24f) },
                     onValueChange = { value ->
                         onUpdateGlass {
                             it.copy(
                                 preset = GlassPreset.Custom,
-                                refractionHeightDp = value.roundToInt().toFloat(),
+                                thicknessDp = value.roundToInt().toFloat(),
                             )
+                        }
+                    },
+                )
+
+                GlassSubheader("Оптика")
+
+                SettingsSlider(
+                    label = "Показатель преломления",
+                    value = glass.ior,
+                    range = 1f..2f,
+                    enabled = glass.enabled,
+                    display = { formatFloat(it, 2) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(1f, 2f) },
+                    decimal = true,
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(preset = GlassPreset.Custom, ior = roundTo(value, 100))
                         }
                     },
                 )
                 SettingsSlider(
                     label = "Сила преломления",
-                    value = glass.refractionAmountDp,
-                    range = 0f..40f,
+                    value = glass.intensity,
+                    range = 0f..1.5f,
                     enabled = glass.enabled,
-                    display = { "${it.roundToInt()} dp" },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 40f) },
+                    display = { formatFloat(it, 2) },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 1.5f) },
+                    decimal = true,
                     onValueChange = { value ->
                         onUpdateGlass {
-                            it.copy(
-                                preset = GlassPreset.Custom,
-                                refractionAmountDp = value.roundToInt().toFloat(),
-                            )
+                            it.copy(preset = GlassPreset.Custom, intensity = roundTo(value, 100))
                         }
                     },
                 )
                 SettingsSlider(
-                    label = "Глубина линзы",
-                    value = glass.depthEffect,
-                    range = 0f..1f,
+                    label = "Насыщенность фона",
+                    value = glass.saturation,
+                    range = 0.5f..3f,
                     enabled = glass.enabled,
-                    display = { formatFloat(it, 2) },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 1f) },
+                    display = { formatFloat(it, 2) + "x" },
+                    parse = { text -> text.trim().removeSuffix("x").toFloatOrNull()?.coerceIn(0.5f, 3f) },
                     decimal = true,
                     onValueChange = { value ->
                         onUpdateGlass {
-                            it.copy(
-                                preset = GlassPreset.Custom,
-                                depthEffect = roundTo(value, 100),
-                            )
+                            it.copy(preset = GlassPreset.Custom, saturation = roundTo(value, 100))
                         }
+                    },
+                )
+
+                GlassSubheader("Кромка и свет")
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    RimMode.entries.forEach { mode ->
+                        ObsidianChip(
+                            text = rimModeLabel(mode),
+                            selected = glass.rimMode == mode,
+                            enabled = glass.enabled,
+                            onClick = { onUpdateGlass { it.copy(rimMode = mode) } },
+                        )
+                    }
+                }
+                SettingsSlider(
+                    label = "Блик кромки",
+                    value = glass.rimStrength * 100f,
+                    range = 0f..200f,
+                    enabled = glass.enabled,
+                    display = { "${it.roundToInt()}%" },
+                    parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 200f) },
+                    onValueChange = { pct ->
+                        onUpdateGlass {
+                            it.copy(preset = GlassPreset.Custom, rimStrength = roundTo(pct / 100f, 100))
+                        }
+                    },
+                )
+                SwitchRow(
+                    label = "Свет от наклона",
+                    description = "Датчик гравитации двигает блик по кромке",
+                    checked = glass.lightMode == GlassLightMode.Sensor,
+                    enabled = glass.enabled,
+                    onChange = { checked ->
+                        onUpdateGlass {
+                            it.copy(lightMode = if (checked) GlassLightMode.Sensor else GlassLightMode.Fixed)
+                        }
+                    },
+                )
+                if (glass.lightMode == GlassLightMode.Fixed) {
+                    SettingsSlider(
+                        label = "Угол света",
+                        value = glass.lightAngleDeg,
+                        range = -180f..180f,
+                        enabled = glass.enabled,
+                        display = { "${it.roundToInt()}°" },
+                        parse = { text -> text.trim().removeSuffix("°").toFloatOrNull()?.coerceIn(-180f, 180f) },
+                        onValueChange = { value ->
+                            onUpdateGlass {
+                                it.copy(
+                                    preset = GlassPreset.Custom,
+                                    lightAngleDeg = value.roundToInt().toFloat(),
+                                )
+                            }
+                        },
+                    )
+                }
+                SwitchRow(
+                    label = "Интерактивный блик",
+                    description = "Отклик стекла при нажатии",
+                    checked = glass.interactiveHighlight,
+                    enabled = glass.enabled,
+                    onChange = { checked ->
+                        onUpdateGlass { it.copy(interactiveHighlight = checked) }
                     },
                 )
                 SettingsSlider(
-                    label = "Дисперсия",
-                    value = glass.dispersion,
-                    range = 0f..1f,
+                    label = "Тень",
+                    value = glass.shadowStrength * 100f,
+                    range = 0f..100f,
                     enabled = glass.enabled,
-                    display = { formatFloat(it, 2) },
-                    parse = { text -> text.toFloatOrNull()?.coerceIn(0f, 1f) },
-                    decimal = true,
-                    onValueChange = { value ->
+                    display = { "${it.roundToInt()}%" },
+                    parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 100f) },
+                    onValueChange = { pct ->
                         onUpdateGlass {
-                            it.copy(
-                                preset = GlassPreset.Custom,
-                                dispersion = roundTo(value, 100),
-                            )
+                            it.copy(preset = GlassPreset.Custom, shadowStrength = roundTo(pct / 100f, 100))
                         }
                     },
                 )
+
+                GlassSubheader("Текстура")
+
                 SettingsSlider(
                     label = "Шум",
                     value = glass.noiseAmount * 100f,
@@ -1632,10 +1655,7 @@ private fun GlassClaritySection(
                     parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 100f) },
                     onValueChange = { pct ->
                         onUpdateGlass {
-                            it.copy(
-                                preset = GlassPreset.Custom,
-                                noiseAmount = roundTo(pct / 100f, 100),
-                            )
+                            it.copy(preset = GlassPreset.Custom, noiseAmount = roundTo(pct / 100f, 100))
                         }
                     },
                 )
@@ -1649,19 +1669,13 @@ private fun GlassClaritySection(
                     decimal = true,
                     onValueChange = { value ->
                         onUpdateGlass {
-                            it.copy(
-                                preset = GlassPreset.Custom,
-                                noiseScaleDp = roundTo(value, 10),
-                            )
+                            it.copy(preset = GlassPreset.Custom, noiseScaleDp = roundTo(value, 10))
                         }
                     },
                 )
-                Text(
-                    "Качество линзы",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textPrimary,
-                )
-                Spacer(Modifier.height(8.dp))
+
+                GlassSubheader("Производительность")
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1675,7 +1689,6 @@ private fun GlassClaritySection(
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
                 SwitchRow(
                     label = "Размытие всего экрана в диалогах",
                     description = "Выключите, чтобы диалог размывал только свою полосу",
@@ -1685,15 +1698,6 @@ private fun GlassClaritySection(
                         onUpdateGlass { it.copy(fullScreenBlurInDialogs = checked) }
                     },
                 )
-                SwitchRow(
-                    label = "Интерактивный блик",
-                    description = "Отклик стекла при нажатии",
-                    checked = glass.interactiveHighlight,
-                    enabled = glass.enabled,
-                    onChange = { checked ->
-                        onUpdateGlass { it.copy(interactiveHighlight = checked) }
-                    },
-                )
                 ObsidianButton(
                     text = "Сбросить настройки стекла",
                     onClick = { onUpdateGlass { GlassSettings.Default } },
@@ -1701,6 +1705,21 @@ private fun GlassClaritySection(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GlassSubheader(text: String) {
+    val palette = ObsidianTheme.palette
+    Column {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text.uppercase(),
+            style = MonoSmall,
+            color = palette.textMuted,
+        )
+        Spacer(Modifier.height(2.dp))
+        Hairline()
     }
 }
 

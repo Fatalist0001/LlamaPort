@@ -31,8 +31,11 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
@@ -279,7 +282,6 @@ fun Modifier.liquidGlass(
     borderWidth: Dp = 1.dp,
     fallbackColor: Color? = null,
     pressState: LiquidPressState? = null,
-    vibrancy: Boolean = true,
     enabled: Boolean = true,
 ): Modifier {
     val pressScaleMod = if (pressState != null) {
@@ -307,7 +309,6 @@ fun Modifier.liquidGlass(
                 borderWidth = borderWidth,
                 fallbackColor = fallbackColor,
                 pressState = pressState,
-                vibrancy = vibrancy,
                 enabled = enabled,
             ),
         )
@@ -320,7 +321,6 @@ private data class LiquidGlassElement(
     val borderWidth: Dp,
     val fallbackColor: Color?,
     val pressState: LiquidPressState?,
-    val vibrancy: Boolean,
     val enabled: Boolean,
 ) : ModifierNodeElement<LiquidGlassNode>() {
     override fun create() = LiquidGlassNode(
@@ -330,7 +330,6 @@ private data class LiquidGlassElement(
         borderWidth = borderWidth,
         fallbackColor = fallbackColor,
         pressState = pressState,
-        vibrancy = vibrancy,
         enabled = enabled,
     )
 
@@ -341,7 +340,6 @@ private data class LiquidGlassElement(
         node.borderWidth = borderWidth
         node.fallbackColor = fallbackColor
         node.pressState = pressState
-        node.vibrancy = vibrancy
         node.enabled = enabled
         node.invalidateDraw()
     }
@@ -360,7 +358,6 @@ private class LiquidGlassNode(
     var borderWidth: Dp,
     var fallbackColor: Color?,
     var pressState: LiquidPressState?,
-    var vibrancy: Boolean,
     var enabled: Boolean,
 ) : LayoutModifierNode,
     DrawModifierNode,
@@ -494,12 +491,15 @@ private class LiquidGlassNode(
             val fill = fallbackColor ?: palette.glassFallback.copy(
                 alpha = if (palette.isDark) 0.84f else 0.88f,
             )
+            drawGlassShadow(settings, palette, outline, density)
             drawOutline(outline = outline, color = fill)
             drawGlassNoise(settings, density)
             rim?.let { rimRenderer.draw(this, 0f, 0f, size.width, size.height, rimRadii, it) }
             drawContent()
             return
         }
+
+        drawGlassShadow(settings, palette, outline, density)
 
         val w = size.width
         val h = size.height
@@ -521,12 +521,11 @@ private class LiquidGlassNode(
         var drewGpuBackdrop = false
         val lensShader = lensShaderOrNull
         if (lensShader != null && !ExteraLens.broken) {
-            val thicknessPx = lensThicknessPx(w, h, density, settings.refractionHeightDp)
+            val thicknessPx = lensThicknessPx(w, h, density, settings.thicknessDp)
             // The press swell stays a drawn highlight: folding it into the lens
             // would rebuild the RenderEffect on every animation frame.
-            val intensity = (settings.refractionAmountDp / 32f)
-                .coerceIn(0f, 1.5f) * refractionScale
-            val saturation = if (vibrancy) 1.4f else 1f
+            val intensity = settings.intensity.coerceIn(0f, 1.5f) * refractionScale
+            val saturation = settings.saturation.coerceIn(0.5f, 3f)
             val key = lensKey(
                 widthPx = w,
                 heightPx = h,
@@ -677,4 +676,60 @@ private fun DrawScope.drawGlassNoise(settings: GlassSettings, density: Float) {
         brush = GlassNoise.brush(settings.noiseScaleDp * density),
         alpha = (settings.noiseAmount * 0.10f).coerceIn(0f, 0.12f),
     )
+}
+
+/** A soft drop shadow under the glass: drawn before the backdrop, never over the content. */
+private fun DrawScope.drawGlassShadow(
+    settings: GlassSettings,
+    palette: ObsidianPalette,
+    outline: Outline,
+    density: Float,
+) {
+    val strength = settings.shadowStrength.coerceIn(0f, 1f)
+    if (strength <= 0.01f) return
+    val path = outline.toAndroidPath() ?: return
+    val alpha = ((if (palette.isDark) 0.45f else 0.20f) * strength * 255f)
+        .toInt()
+        .coerceIn(0, 255)
+    if (alpha == 0) return
+
+    drawIntoCanvas { canvas ->
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        // A 1/255 fill keeps the shape itself invisible while it casts the shadow.
+        paint.color = 0x01000000
+        paint.setShadowLayer(
+            2.667f * density,
+            0f,
+            0.85f * density,
+            android.graphics.Color.argb(alpha, 0, 0, 0),
+        )
+        canvas.nativeCanvas.drawPath(path, paint)
+    }
+}
+
+private fun Outline.toAndroidPath(): android.graphics.Path? = when (this) {
+    is Outline.Rounded -> android.graphics.Path().apply {
+        val rr = roundRect
+        addRoundRect(
+            rr.left,
+            rr.top,
+            rr.right,
+            rr.bottom,
+            floatArrayOf(
+                rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y,
+                rr.topRightCornerRadius.x, rr.topRightCornerRadius.y,
+                rr.bottomRightCornerRadius.x, rr.bottomRightCornerRadius.y,
+                rr.bottomLeftCornerRadius.x, rr.bottomLeftCornerRadius.y,
+            ),
+            android.graphics.Path.Direction.CW,
+        )
+    }
+
+    is Outline.Rectangle -> android.graphics.Path().apply {
+        addRect(rect.left, rect.top, rect.right, rect.bottom, android.graphics.Path.Direction.CW)
+    }
+
+    is Outline.Generic -> path.asAndroidPath()
+
+    else -> null
 }

@@ -30,14 +30,19 @@ class GlassSettingsTest {
         assertTrue(frostedTint > midTint)
         assertTrue(midTint > crystalTint)
 
-        val frostedAmount = GlassSettings.clarityToRefractionAmountDp(0f)
-        val midAmount = GlassSettings.clarityToRefractionAmountDp(0.65f)
-        val crystalAmount = GlassSettings.clarityToRefractionAmountDp(1f)
+        val frostedAmount = GlassSettings.clarityToIntensity(0f)
+        val midAmount = GlassSettings.clarityToIntensity(0.65f)
+        val crystalAmount = GlassSettings.clarityToIntensity(1f)
         assertTrue(crystalAmount > midAmount)
         assertTrue(midAmount > frostedAmount)
 
-        assertEquals(0f, GlassSettings.clarityToDispersion(0.20f), 0.001f)
-        assertTrue(GlassSettings.clarityToDispersion(0.95f) > GlassSettings.clarityToDispersion(0.65f))
+        val frostedThickness = GlassSettings.clarityToThicknessDp(0f)
+        val crystalThickness = GlassSettings.clarityToThicknessDp(1f)
+        assertTrue(crystalThickness > frostedThickness)
+
+        val frostedNoise = GlassSettings.clarityToNoise(0f)
+        val crystalNoise = GlassSettings.clarityToNoise(1f)
+        assertTrue(frostedNoise > crystalNoise)
     }
 
     @Test
