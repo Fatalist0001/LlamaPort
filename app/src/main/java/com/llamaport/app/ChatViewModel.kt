@@ -667,7 +667,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun newChat() {
         if (_state.value.generating) return
         val state = _state.value
-        if (state.messages.isEmpty() && state.sandboxSummary.fileCount == 0) {
+        val activeIsPhone = state.sessions.firstOrNull { it.id == state.activeSessionId }?.isPhone == true
+        if (state.messages.isEmpty() && state.sandboxSummary.fileCount == 0 && !activeIsPhone) {
             _state.update {
                 it.copy(
                     input = "",
