@@ -268,12 +268,14 @@ fun LiquidBackdropHost(
 }
 
 /**
- * Selective Kyant0-style Liquid Glass modifier backed by `Modifier.Node`:
- * - API 33+: vibrancy + optional pre-blurred backdrop + `circleMap` SDF convex lens
- *   refraction + 7-band chromatic dispersion + directional highlight stroke + interactive
- *   press highlight/swell.
- * - API 31–32: hardware blur + tint + directional gradient rim.
- * - API 26–30 or disabled: crisp Obsidian fallback.
+ * Liquid glass composable surface backed by `Modifier.Node`:
+ * - API 33+: the exteraless physical lens (AGSL), tint composited in the shader,
+ *   baked rim, grain, saturation of the backdrop, press glow.
+ * - API 31–32: hardware blur + tint + baked rim + grain.
+ * - API 26–30 or disabled: crisp Obsidian fallback with the same rim and grain.
+ *
+ * Everything below the content is drawn in the draw phase; the node never reads
+ * composing state, so streaming messages do not invalidate it.
  */
 fun Modifier.liquidGlass(
     shape: Shape,
@@ -372,13 +374,6 @@ private class LiquidGlassNode(
     private val lensCache = LensEffectCache()
     private val lensShaderOrNull by lazy { ExteraLens.createShaderOrNull() }
     private val rimRenderer = GlassRimRenderer()
-    private val interactiveShader by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            KyantShaders.compileOrNull(KyantShaders.INTERACTIVE_GLOW_AGSL)
-        } else {
-            null
-        }
-    }
 
     private val layoutLayerBlock: GraphicsLayerScope.() -> Unit = {
         clip = true
@@ -618,33 +613,21 @@ private class LiquidGlassNode(
             drawRect(color = effectiveTint)
         }
 
-        // Interactive press highlight from Kyant0 InteractiveHighlight.kt
+        // Interactive press highlight: a soft radial glow under the finger.
         if (pressProgress > 0.002f) {
-            val pressGlowAlpha = (0.08f * pressProgress).coerceIn(0f, 0.25f)
+            val touchPos = pressState?.position ?: Offset(w * 0.5f, h * 0.5f)
+            val glowAlpha = (0.10f * pressProgress).coerceIn(0f, 0.22f)
             drawRect(
-                color = Color.White.copy(alpha = pressGlowAlpha),
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = glowAlpha),
+                        Color.Transparent,
+                    ),
+                    center = touchPos,
+                    radius = (min(w, h) * 1.4f).coerceAtLeast(1f),
+                ),
                 blendMode = BlendMode.Plus,
             )
-            val touchPos = pressState?.position ?: Offset(w * 0.5f, h * 0.5f)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val glowSh = interactiveShader
-                if (glowSh != null) {
-                    glowSh.setColorUniform(
-                        "color",
-                        android.graphics.Color.valueOf(1f, 1f, 1f, (0.16f * pressProgress).coerceIn(0f, 0.4f)),
-                    )
-                    glowSh.setFloatUniform("radius", min(w, h) * 1.4f)
-                    glowSh.setFloatUniform(
-                        "position",
-                        touchPos.x.coerceIn(0f, w),
-                        touchPos.y.coerceIn(0f, h),
-                    )
-                    drawRect(
-                        brush = ShaderBrush(glowSh),
-                        blendMode = BlendMode.Plus,
-                    )
-                }
-            }
         }
 
         drawGlassNoise(settings, density)

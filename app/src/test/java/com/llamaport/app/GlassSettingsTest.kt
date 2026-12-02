@@ -1,14 +1,10 @@
 package com.llamaport.app
 
-import com.llamaport.app.ui.glass.CornerRadiiPx
 import com.llamaport.app.ui.glass.GlassLightMode
 import com.llamaport.app.ui.glass.GlassPreset
 import com.llamaport.app.ui.glass.GlassSettings
 import com.llamaport.app.ui.glass.RimMode
-import com.llamaport.app.ui.glass.KyantEffectKey
-import com.llamaport.app.ui.glass.computeKyantLensGeometry
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,69 +74,5 @@ class GlassSettingsTest {
 
         val custom = GlassSettings.withClarity(0.45f)
         assertEquals(GlassPreset.Custom, custom.preset)
-    }
-
-    @Test
-    fun kyantLensGeometryScalesDownSmallControls() {
-        val density = 3f
-        val smallBtn = computeKyantLensGeometry(
-            widthPx = 42f * density,
-            heightPx = 42f * density,
-            density = density,
-            refractionHeightDp = 24f,
-            refractionAmountDp = 36f,
-        )
-        val largePill = computeKyantLensGeometry(
-            widthPx = 300f * density,
-            heightPx = 120f * density,
-            density = density,
-            refractionHeightDp = 12f,
-            refractionAmountDp = 24f,
-        )
-        assertTrue(smallBtn.refractionHeightPx <= 42f * density * 0.45f + 0.01f)
-        assertTrue(smallBtn.refractionAmountPx <= 42f * density * 0.65f + 0.01f)
-        assertEquals(12f * density, largePill.refractionHeightPx, 0.01f)
-        assertEquals(24f * density, largePill.refractionAmountPx, 0.01f)
-    }
-
-    @Test
-    fun kyantEffectKeyQuantizesJitterAndDetectsChanges() {
-        val radii = CornerRadiiPx.uniform(48f)
-        val geom = computeKyantLensGeometry(300f, 120f, 3f, 12f, 24f)
-        val k1 = KyantEffectKey.from(
-            widthPx = 300f,
-            heightPx = 120f,
-            padding = 4,
-            blurRadiusPx = 0f,
-            radii = radii,
-            geometry = geom,
-            depthEffect = 0.3f,
-            dispersion = 0.25f,
-            vibrancy = true,
-        )
-        val kJitter = KyantEffectKey.from(
-            widthPx = 300.1f,
-            heightPx = 120.1f,
-            padding = 4,
-            blurRadiusPx = 0f,
-            radii = radii,
-            geometry = geom,
-            depthEffect = 0.305f,
-            dispersion = 0.254f,
-            vibrancy = true,
-        )
-        val kChanged = KyantEffectKey.from(
-            widthPx = 300f,
-            heightPx = 120f,
-            padding = 4,
-            blurRadiusPx = 0f,
-            radii = radii,
-            geometry = geom,
-            depthEffect = 0.3f,
-            dispersion = 0.80f,
-            vibrancy = true,
-        )
-        assertEquals(k1, kJitter)
-        assertNotEquals(k1, kChanged)
     }
 }

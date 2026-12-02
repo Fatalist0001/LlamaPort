@@ -346,3 +346,34 @@ Verification on the device: 17 distinct idle behaviours were observed in 90 s (t
 - **Adaptive idle clock:** 60 ms during gestures/reactions, 120 ms between them for breathing only. Idle frame rate fell to ~9.5 fps; the installed R8 debug-signed build measured ~14% of one core and ~8.5 redraws/s, versus ~28–39% and a fixed 16 fps on the debug build.
 - **Accessibility:** the robot now exposes `contentDescription = "Робот LlamaPort"`, button role and an `onClick` label.
 - **Verification:** all 16 reactions observed across 20 taps; 18–19 distinct idle behaviours observed per minute, the shuffle cycle guarantees all 20 across a full cycle; model-loaded `Idle` verified (`sleeping=false` actions) as well as the no-model `Sleeping` state; reduced motion again produced 0 differing app pixels; long-press demo opens; light theme renders without a crash; background pause verified.
+
+## Жидкое стекло (порт exteraless)
+
+Код — `app/src/main/java/com/llamaport/app/ui/glass/`; проект под GPLv3
+(`LICENSE`, `NOTICE`), потому что механика портирована из GPLv3-проекта.
+
+- **Линза.** `ExteraLens` (AGSL, API 33+): SDF скруглённого прямоугольника,
+  нормаль фаски толщиной `thickness` (эффективная — не больше `min(w,h)/5`),
+  `refract` с показателем 1.5, тинт композитится в том же проходе
+  (`srcOver` с премультиплицированным цветом). Запись элемента идёт в
+  даунсэмпле 1-3x, юниформы масштабируются вместе с ней.
+- **Кромка.** `GlassRim`: два «серпа» внутри (фигура минус копия, сдвинутая
+  вдоль света), кольцо снаружи или ровный внутренний штрих. Маски белые,
+  запекаются в nine-patch по квантованной геометрии и кэшируются на 4 МБ;
+  цвет и альфа — через `SRC_IN` при отрисовке.
+- **Захват.** `ProvideLiquidBackdrop` пишет контент в `GraphicsLayer` один раз
+  за кадр и сам же его рисует (в Compose это дешевле второго прохода);
+  размытие считается полосами сверху/снизу в 0.34 от разрешения, линза
+  сэмплит уже размытый слой. Переиспользовать display list по хешу, как
+  `RenderNode` в exteraless, публичный API Compose не даёт — региональная
+  запись добавила бы второй проход, поэтому оставлена однократная.
+- **Зерно.** `GlassNoise` — детерминированная тайловая текстура, закреплена в
+  координатах элемента, рисуется под кромкой и контентом.
+- **Настройки.** `GlassSettings` v3: пресеты Матовое/Баланс/Хрусталь, макрос
+  «Чистота», прозрачность, размытие, толщина, IOR, сила преломления,
+  насыщенность, шум и его масштаб, кромка и блик, свет (фиксированный угол или
+  датчик), тень, качество линзы, размытие всего экрана в диалогах. Старый файл
+  `llamaport_glass_prefs_v2` мигрирует один раз.
+- **API.** 33+ — линза; 31–32 — blur + tint + rim; 26–30 — tint + rim.
+- **Правило.** Всё стекло живёт в draw-фазе: настройки и геометрия читаются в
+  `draw`, ключи кэшей квантованы, стриминг не вызывает рекомпозиций.
