@@ -47,10 +47,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -76,6 +78,31 @@ private val SCRAMBLE = "*+#=:.·".toList()
 
 /** Everything we ever render, pre-measured once per size. */
 private val ALL_GLYPHS = (SCRAMBLE + listOf(BLOCK, 'x', '-', '·')).toSet()
+
+/**
+ * Glyph layouts shared by the live robot and the still history avatars.
+ * Without it every list item would re-measure the same handful of glyphs for
+ * the same cell size while scrolling.
+ */
+private val sharedGlyphs = object : LinkedHashMap<Int, Map<Char, Glyph>>(4, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Map<Char, Glyph>>?): Boolean =
+        size > 6
+}
+
+private fun measureRobotGlyphs(
+    textMeasurer: TextMeasurer,
+    density: Density,
+    cellPx: Float,
+): Map<Char, Glyph> {
+    val key = (cellPx * 4f).roundToInt()
+    sharedGlyphs[key]?.let { return it }
+    val fontSize = with(density) { cellPx.toSp() }
+    val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSize)
+    return ALL_GLYPHS.associateWith { ch ->
+        val layout = textMeasurer.measure(text = ch.toString(), style = style)
+        Glyph(layout, layout.getBoundingBox(0))
+    }.also { sharedGlyphs[key] = it }
+}
 
 /** Cell tick during a gesture/reaction: ~16 fps. */
 private const val TICK_MS = 60L
@@ -352,17 +379,11 @@ fun AsciiRobot(
     // The solid silhouette never changes geometry, so it is built once per
     // size and then drawn as a single path instead of ~576 rects.
     val silhouette = remember(grid, canvasPx) { buildSilhouettePath(grid, canvasPx) }
-    val glyphs: Map<Char, Glyph> = remember(canvasPx) {
+    val glyphs: Map<Char, Glyph> = remember(canvasPx, textMeasurer, density) {
         if (canvasPx == IntSize.Zero) {
             emptyMap()
         } else {
-            val cellPx = canvasPx.width.toFloat() / grid.size
-            val fontSize = with(density) { cellPx.toSp() }
-            val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = fontSize)
-            ALL_GLYPHS.associateWith { ch ->
-                val layout = textMeasurer.measure(text = ch.toString(), style = style)
-                Glyph(layout, layout.getBoundingBox(0))
-            }
+            measureRobotGlyphs(textMeasurer, density, canvasPx.width.toFloat() / grid.size)
         }
     }
 
@@ -1071,5 +1092,74 @@ internal fun rememberLoadFill(loading: Boolean): Float = when {
             label = "loadFillT",
         )
         t
+    }
+}
+
+/** A frozen sleeping frame: lids shut, flat mouth, head tipped and settled. */
+private val StillSleepPose = RobotPose(
+    eyes = EyeExpression.Closed,
+    mouth = MouthExpression.Flat,
+    offsetY = 0.8f,
+    rotation = -4f,
+    scale = 0.96f,
+    antenna = 0f,
+    brightness = 1f,
+)
+
+/**
+ * The robot at rest, for the history avatars. Unlike [AsciiRobot] it has no
+ * ticker, no reactions and no composition state: one draw of one grey body.
+ * The glyph layouts come from the shared cache, so a long history does not
+ * re-measure them per item.
+ */
+@Composable
+fun AsciiRobotStill(
+    modifier: Modifier = Modifier,
+    size: Dp = 32.dp,
+) {
+    val painter = rememberVectorPainter(AppIcons.Robot)
+    val grid = remember(painter) {
+        sharedRobotGrid ?: RobotGrid.rasterize(painter).also { sharedRobotGrid = it }
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val palette = ObsidianTheme.palette
+    var canvasPx by remember { mutableStateOf(IntSize.Zero) }
+    val glyphs = remember(canvasPx, textMeasurer, density) {
+        if (canvasPx == IntSize.Zero) {
+            emptyMap()
+        } else {
+            measureRobotGlyphs(textMeasurer, density, canvasPx.width.toFloat() / grid.size)
+        }
+    }
+    val silhouette = remember(grid, canvasPx) { buildSilhouettePath(grid, canvasPx) }
+
+    Canvas(
+        modifier
+            .size(size)
+            .aspectRatio(1f)
+            .onSizeChanged { canvasPx = it }
+            .graphicsLayer(),
+    ) {
+        if (glyphs.isEmpty()) return@Canvas
+        drawRobot(
+            grid = grid,
+            state = RobotState.Sleeping,
+            frame = 0,
+            scramble = 1f,
+            enter = 1f,
+            breath = 0.25f,
+            shake = 1f,
+            progress = 0f,
+            pulse = 0f,
+            pose = StillSleepPose,
+            bodyColor = palette.silver,
+            background = palette.card,
+            accentColor = palette.silverDim,
+            errorColor = palette.error,
+            dimColor = palette.textSecondary,
+            glyphs = glyphs,
+            silhouette = silhouette,
+        )
     }
 }

@@ -123,8 +123,9 @@ source, и без этого флага JaCoCo молча пропускает *
   - `robot/` — `AsciiRobot` (пиксельный робот: сетка из AppIcons.Robot,
     тикер ~20 fps, каталог поз в `RobotPerformance`), `RobotStage` (сцена
     героя на домашнем экране), `RobotDemo` (скрытое демо, long-press).
-    В чате анимированный робот — `LiveMessageRobot` в `ui/chat/Messages.kt`,
-    только у последнего ответа ассистента;
+    В чате анимированный робот — `LiveMessageRobot` в `ui/chat/Messages.kt`
+    у последнего ответа ассистента; у остальных ответов — `AsciiRobotStill`
+    (статичный серый кадр с закрытыми глазами, без тикера);
   - `chat/` — `Messages.kt` (баблы, markdown, блоки инструментов),
     `Markdown.kt`;
   - `sandbox/` — `SandboxSheet.kt` (файловый менеджер песочницы чата, редактор

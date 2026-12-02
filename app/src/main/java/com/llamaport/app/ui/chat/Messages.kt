@@ -105,6 +105,7 @@ import com.llamaport.app.ui.motion.disclosureExit
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.pressable
 import com.llamaport.app.ui.robot.AsciiRobot
+import com.llamaport.app.ui.robot.AsciiRobotStill
 import com.llamaport.app.ui.robot.RobotEvent
 import com.llamaport.app.ui.robot.RobotEventBus
 import com.llamaport.app.ui.robot.RobotState
@@ -452,8 +453,10 @@ private fun AssistantMessage(
                 listState = listState,
                 onLongPress = onRobotLongPress,
             )
-            Spacer(Modifier.width(12.dp))
+        } else {
+            SleepingMessageRobot()
         }
+        Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f)) {
             Column(
                 Modifier
@@ -674,6 +677,27 @@ private fun LiveMessageRobot(
             scrollDirection = scrollDirection,
             onLongPress = onLongPress,
         )
+    }
+}
+
+/**
+ * The same avatar for the older answers: one grey, lids-shut frame, no ticker
+ * and no interactions. It sits in the gutter of every assistant message, so
+ * the history keeps the robot column instead of losing it above the latest
+ * reply.
+ */
+@Composable
+private fun SleepingMessageRobot() {
+    val palette = ObsidianTheme.palette
+    Box(
+        Modifier
+            .size(45.dp)
+            .clip(CircleShape)
+            .background(palette.card.copy(alpha = 0.72f))
+            .border(1.dp, palette.hairline.copy(alpha = 0.7f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        AsciiRobotStill(size = 32.dp)
     }
 }
 
