@@ -35,6 +35,9 @@ data class GlassSettings(
     val depthEffect: Float = clarityToDepthEffect(GlassPreset.Balanced.clarity),
     val dispersion: Float = clarityToDispersion(GlassPreset.Balanced.clarity),
     val tintAlpha: Float = clarityToTintAlpha(GlassPreset.Balanced.clarity),
+    /** Grain on the glass surface, 0..1; drawn under the rim and the content. */
+    val noiseAmount: Float = clarityToNoise(GlassPreset.Balanced.clarity),
+    val noiseScaleDp: Float = 1.0f,
     /** Edge highlight strength; the rim is baked once per geometry and tinted per draw. */
     val rimStrength: Float = 1.0f,
     val rimMode: RimMode = RimMode.Crescents,
@@ -63,6 +66,7 @@ data class GlassSettings(
                 depthEffect = clarityToDepthEffect(c),
                 dispersion = clarityToDispersion(c),
                 tintAlpha = clarityToTintAlpha(c),
+                noiseAmount = clarityToNoise(c),
             )
         }
 
@@ -83,6 +87,7 @@ data class GlassSettings(
                 depthEffect = clarityToDepthEffect(c),
                 dispersion = clarityToDispersion(c),
                 tintAlpha = clarityToTintAlpha(c),
+                noiseAmount = clarityToNoise(c),
             )
         }
 
@@ -117,6 +122,12 @@ data class GlassSettings(
             return if (c <= 0.40f) 0f else ((c - 0.40f) / 0.60f * 0.85f).coerceIn(0f, 1f)
         }
 
+        /** Maps clarity [0..1] to grain: a matte surface shows more of it than crystal. */
+        fun clarityToNoise(clarity: Float): Float {
+            val c = clarity.coerceIn(0f, 1f)
+            return (0.35f - 0.27f * c).coerceIn(0.02f, 0.4f)
+        }
+
         /** Maps clarity [0..1] to glass surface tint alpha. */
         fun clarityToTintAlpha(clarity: Float): Float {
             val c = clarity.coerceIn(0f, 1f)
@@ -148,6 +159,8 @@ class GlassSettingsStore(context: Context) {
             depthEffect = prefs.getFloat("depth_effect", d.depthEffect).coerceIn(0f, 1f),
             dispersion = prefs.getFloat("dispersion", d.dispersion).coerceIn(0f, 1f),
             tintAlpha = prefs.getFloat("tint_alpha", d.tintAlpha).coerceIn(0.02f, 0.55f),
+            noiseAmount = prefs.getFloat("noise_amount", d.noiseAmount).coerceIn(0f, 1f),
+            noiseScaleDp = prefs.getFloat("noise_scale", d.noiseScaleDp).coerceIn(0.5f, 3f),
             // "specular" is the key the Kyant-era build wrote; keep reading it once.
             rimStrength = prefs.getFloat("rim_strength", prefs.getFloat("specular", d.rimStrength)).coerceIn(0f, 2f),
             rimMode = runCatching {
@@ -172,6 +185,8 @@ class GlassSettingsStore(context: Context) {
             .putFloat("depth_effect", settings.depthEffect)
             .putFloat("dispersion", settings.dispersion)
             .putFloat("tint_alpha", settings.tintAlpha)
+            .putFloat("noise_amount", settings.noiseAmount)
+            .putFloat("noise_scale", settings.noiseScaleDp)
             .putFloat("rim_strength", settings.rimStrength)
             .putString("rim_mode", settings.rimMode.name)
             .putString("light_mode", settings.lightMode.name)

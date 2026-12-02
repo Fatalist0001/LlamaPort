@@ -494,6 +494,7 @@ private class LiquidGlassNode(
                 alpha = if (palette.isDark) 0.84f else 0.88f,
             )
             drawOutline(outline = outline, color = fill)
+            drawGlassNoise(settings, density)
             rim?.let { rimRenderer.draw(this, 0f, 0f, size.width, size.height, rimRadii, it) }
             drawContent()
             return
@@ -627,6 +628,7 @@ private class LiquidGlassNode(
             }
         }
 
+        drawGlassNoise(settings, density)
         rim?.let { rimRenderer.draw(this, 0f, 0f, w, h, rimRadii, it) }
 
         drawContent()
@@ -644,3 +646,15 @@ private fun outlineToCornerRadii(outline: Outline, width: Float, height: Float):
         is Outline.Rectangle -> CornerRadiiPx(0f, 0f, 0f, 0f)
         is Outline.Generic -> CornerRadiiPx.uniform(min(width, height) * 0.5f)
     }
+
+/**
+ * The grain sits on the glass surface, under the rim and the content: fixed in
+ * the element's coordinates so it does not swim while the backdrop scrolls.
+ */
+private fun DrawScope.drawGlassNoise(settings: GlassSettings, density: Float) {
+    if (settings.noiseAmount <= 0.005f) return
+    drawRect(
+        brush = GlassNoise.brush(settings.noiseScaleDp * density),
+        alpha = (settings.noiseAmount * 0.10f).coerceIn(0f, 0.12f),
+    )
+}

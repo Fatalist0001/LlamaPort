@@ -1623,6 +1623,39 @@ private fun GlassClaritySection(
                         }
                     },
                 )
+                SettingsSlider(
+                    label = "Шум",
+                    value = glass.noiseAmount * 100f,
+                    range = 0f..100f,
+                    enabled = glass.enabled,
+                    display = { "${it.roundToInt()}%" },
+                    parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 100f) },
+                    onValueChange = { pct ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                noiseAmount = roundTo(pct / 100f, 100),
+                            )
+                        }
+                    },
+                )
+                SettingsSlider(
+                    label = "Масштаб шума",
+                    value = glass.noiseScaleDp,
+                    range = 0.5f..3f,
+                    enabled = glass.enabled,
+                    display = { formatFloat(it, 1) + " dp" },
+                    parse = { text -> text.toFloatOrNull()?.coerceIn(0.5f, 3f) },
+                    decimal = true,
+                    onValueChange = { value ->
+                        onUpdateGlass {
+                            it.copy(
+                                preset = GlassPreset.Custom,
+                                noiseScaleDp = roundTo(value, 10),
+                            )
+                        }
+                    },
+                )
                 SwitchRow(
                     label = "Интерактивный блик",
                     description = "Отклик стекла при нажатии",
