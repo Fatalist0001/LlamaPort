@@ -38,6 +38,12 @@ object MotionTokens {
         const val FADE_REDUCED = 120
     }
 
+    /** Low-frequency shared clock for sleeping history avatars. */
+    object RobotSleep {
+        const val TICK_MS = 120L
+        const val CYCLE_MS = 3_600L
+    }
+
     /** Material 3 emphasized easing family plus a precise mechanical curve. */
     object Easing {
         val Standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)

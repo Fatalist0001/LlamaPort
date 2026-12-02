@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,7 +81,7 @@ private val SCRAMBLE = "*+#=:.·".toList()
 private val ALL_GLYPHS = (SCRAMBLE + listOf(BLOCK, 'x', '-', '·')).toSet()
 
 /**
- * Glyph layouts shared by the live robot and the still history avatars.
+ * Glyph layouts shared by the live robot and the sleeping history avatars.
  * Without it every list item would re-measure the same handful of glyphs for
  * the same cell size while scrolling.
  */
@@ -814,6 +815,9 @@ private fun DrawScope.drawRobot(
                                 glyphAt = ::glyphAt,
                                 bodyColor = eyeTint,
                                 dimColor = dimColor,
+                                faceColor = baseColor,
+                                background = background,
+                                cell = cell,
                             )
                         }
 
@@ -838,11 +842,9 @@ private fun DrawScope.drawRobot(
                             }
                         }
 
-                        // Sleeping without a performance pose: resting lids.
+                        // Fill the socket so closed lids read as lines, not hollow squares.
                         state == RobotState.Sleeping -> {
-                            for (gx in region.left..region.right) {
-                                glyphAt('-', gx, region.bottom, dimColor, overlayAlpha)
-                            }
+                            drawClosedEye(region, cell, baseColor, background)
                         }
 
                         // Plain idle / generating fallback: steady pupils.
@@ -888,6 +890,27 @@ private fun DrawScope.drawRobot(
     }
 }
 
+/** Cover the original socket and engrave a single thin lid into the face. */
+private fun DrawScope.drawClosedEye(
+    region: IntRect,
+    cell: Float,
+    faceColor: Color,
+    lidColor: Color,
+) {
+    drawRect(
+        color = faceColor,
+        topLeft = Offset((region.left - 0.02f) * cell, (region.top - 0.02f) * cell),
+        size = Size((region.width + 1.04f) * cell, (region.height + 1.04f) * cell),
+    )
+    val lidY = (region.top + (region.height + 1f) * 0.6f) * cell
+    drawLine(
+        color = lidColor,
+        start = Offset((region.left + 0.15f) * cell, lidY),
+        end = Offset((region.right + 0.85f) * cell, lidY),
+        strokeWidth = cell * 0.65f,
+    )
+}
+
 /**
  * Draws one eye socket according to [EyeExpression]. Socket geometry comes
  * from the rasterized logo: each socket is a small rectangle of background
@@ -903,6 +926,9 @@ private fun DrawScope.drawEyeExpression(
     glyphAt: (Char, Int, Int, Color, Float) -> Unit,
     bodyColor: Color,
     dimColor: Color,
+    faceColor: Color,
+    background: Color,
+    cell: Float,
 ) {
     val left = region.left
     val top = region.top
@@ -921,12 +947,7 @@ private fun DrawScope.drawEyeExpression(
             cellRect(left + px + 1, top + py + 1, bodyColor, 1f)
         }
 
-        EyeExpression.Closed -> {
-            // Resting lids: a dim dash in the middle row.
-            for (gx in left..right) {
-                glyphAt('-', gx, top + 1, dimColor, 1f)
-            }
-        }
+        EyeExpression.Closed -> drawClosedEye(region, cell, faceColor, background)
 
         EyeExpression.Happy -> {
             // "^": apex at the top-centre.
@@ -1095,8 +1116,8 @@ internal fun rememberLoadFill(loading: Boolean): Float = when {
     }
 }
 
-/** A frozen sleeping frame: lids shut, flat mouth, head tipped and settled. */
-private val StillSleepPose = RobotPose(
+/** One sleeping loop for history: closed lids, a gentle breath and rising z's. */
+private val HistorySleepPose = RobotPose(
     eyes = EyeExpression.Closed,
     mouth = MouthExpression.Flat,
     offsetY = 0.8f,
@@ -1107,13 +1128,12 @@ private val StillSleepPose = RobotPose(
 )
 
 /**
- * The robot at rest, for the history avatars. Unlike [AsciiRobot] it has no
- * ticker, no reactions and no composition state: one draw of one grey body.
- * The glyph layouts come from the shared cache, so a long history does not
- * re-measure them per item.
+ * The history's single sleep animation, driven by a shared low-frequency clock.
+ * Phase is read only in draw, so a tick never recomposes the message list.
  */
 @Composable
-fun AsciiRobotStill(
+internal fun AsciiRobotSleeping(
+    phase: State<Float>,
     modifier: Modifier = Modifier,
     size: Dp = 32.dp,
 ) {
@@ -1124,6 +1144,7 @@ fun AsciiRobotStill(
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val palette = ObsidianTheme.palette
+    val reduced = LocalReducedMotion.current
     var canvasPx by remember { mutableStateOf(IntSize.Zero) }
     val glyphs = remember(canvasPx, textMeasurer, density) {
         if (canvasPx == IntSize.Zero) {
@@ -1142,6 +1163,8 @@ fun AsciiRobotStill(
             .graphicsLayer(),
     ) {
         if (glyphs.isEmpty()) return@Canvas
+        val sleepPhase = if (reduced) 0f else phase.value
+        val breath = sin(sleepPhase * 2f * PI).toFloat()
         drawRobot(
             grid = grid,
             state = RobotState.Sleeping,
@@ -1152,7 +1175,10 @@ fun AsciiRobotStill(
             shake = 1f,
             progress = 0f,
             pulse = 0f,
-            pose = StillSleepPose,
+            pose = HistorySleepPose.copy(
+                offsetY = HistorySleepPose.offsetY + breath * 0.28f,
+                rotation = HistorySleepPose.rotation + breath * 0.7f,
+            ),
             bodyColor = palette.silver,
             background = palette.card,
             accentColor = palette.silverDim,
@@ -1161,5 +1187,20 @@ fun AsciiRobotStill(
             glyphs = glyphs,
             silhouette = silhouette,
         )
+        // Tiny vector z's stay crisp without measuring animated text.
+        val canvasSize = this.size
+        repeat(3) { index ->
+            val t = (sleepPhase + index / 3f) % 1f
+            val alpha = if (reduced) 0.6f else sin(t * PI).toFloat() * 0.9f
+            val x = canvasSize.width * (0.66f + t * 0.21f)
+            val y = canvasSize.height * (0.32f - t * 0.27f)
+            val width = canvasSize.width * (0.07f + t * 0.04f)
+            val height = width * 0.85f
+            val color = palette.textSecondary.copy(alpha = alpha)
+            val stroke = 0.65.dp.toPx()
+            drawLine(color, Offset(x, y), Offset(x + width, y), stroke)
+            drawLine(color, Offset(x + width, y), Offset(x, y + height), stroke)
+            drawLine(color, Offset(x, y + height), Offset(x + width, y + height), stroke)
+        }
     }
 }

@@ -54,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,7 +106,7 @@ import com.llamaport.app.ui.motion.disclosureExit
 import com.llamaport.app.ui.motion.MotionTokens
 import com.llamaport.app.ui.motion.pressable
 import com.llamaport.app.ui.robot.AsciiRobot
-import com.llamaport.app.ui.robot.AsciiRobotStill
+import com.llamaport.app.ui.robot.AsciiRobotSleeping
 import com.llamaport.app.ui.robot.RobotEvent
 import com.llamaport.app.ui.robot.RobotEventBus
 import com.llamaport.app.ui.robot.RobotState
@@ -122,6 +123,10 @@ import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -153,6 +158,7 @@ internal fun MessageList(
     jumpTrigger: Int = 0,
 ) {
     val listState = rememberLazyListState()
+    val sleepPhase = rememberHistorySleepPhase(listState)
     // The message list is captured by long-lived effects (the live-token
     // collector never restarts). Reading a stale snapshot here was the cause of
     // a long chat snapping to a message from the moment the effect started, so
@@ -278,6 +284,7 @@ internal fun MessageList(
                 message = message,
                 live = live,
                 showRobot = message.id == lastAssistantId,
+                sleepPhase = sleepPhase,
                 robotState = robotState,
                 loadingModel = loadingModel,
                 robotEvents = robotEvents,
@@ -321,6 +328,7 @@ private fun MessageBubble(
     message: ChatMessage,
     live: StreamingAnswer,
     showRobot: Boolean,
+    sleepPhase: State<Float>,
     robotState: RobotState,
     loadingModel: Boolean,
     robotEvents: RobotEventBus,
@@ -359,6 +367,7 @@ private fun MessageBubble(
             parts = parts,
             live = live,
             showRobot = showRobot,
+            sleepPhase = sleepPhase,
             robotState = robotState,
             loadingModel = loadingModel,
             robotEvents = robotEvents,
@@ -428,6 +437,7 @@ private fun AssistantMessage(
     parts: ThinkingParts,
     live: StreamingAnswer,
     showRobot: Boolean,
+    sleepPhase: State<Float>,
     robotState: RobotState,
     loadingModel: Boolean,
     robotEvents: RobotEventBus,
@@ -454,7 +464,7 @@ private fun AssistantMessage(
                 onLongPress = onRobotLongPress,
             )
         } else {
-            SleepingMessageRobot()
+            SleepingMessageRobot(sleepPhase)
         }
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f)) {
@@ -680,14 +690,36 @@ private fun LiveMessageRobot(
     }
 }
 
-/**
- * The same avatar for the older answers: one grey, lids-shut frame, no ticker
- * and no interactions. It sits in the gutter of every assistant message, so
- * the history keeps the robot column instead of losing it above the latest
- * reply.
- */
+/** One clock for all history avatars; scrolling and backgrounding pause it. */
 @Composable
-private fun SleepingMessageRobot() {
+private fun rememberHistorySleepPhase(listState: LazyListState): State<Float> {
+    val phase = remember { mutableFloatStateOf(0f) }
+    val reduced = LocalReducedMotion.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(listState, lifecycleOwner, reduced) {
+        if (reduced) {
+            phase.floatValue = 0f
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            snapshotFlow { !listState.isScrollInProgress }.collectLatest { active ->
+                if (active) {
+                    while (true) {
+                        delay(MotionTokens.RobotSleep.TICK_MS)
+                        phase.floatValue = (phase.floatValue +
+                            MotionTokens.RobotSleep.TICK_MS.toFloat() /
+                            MotionTokens.RobotSleep.CYCLE_MS) % 1f
+                    }
+                }
+            }
+        }
+    }
+    return phase
+}
+
+/** Older answers keep one grey sleeping loop, with closed lids and rising z's. */
+@Composable
+private fun SleepingMessageRobot(sleepPhase: State<Float>) {
     val palette = ObsidianTheme.palette
     Box(
         Modifier
@@ -697,7 +729,7 @@ private fun SleepingMessageRobot() {
             .border(1.dp, palette.hairline.copy(alpha = 0.7f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        AsciiRobotStill(size = 32.dp)
+        AsciiRobotSleeping(phase = sleepPhase, size = 32.dp)
     }
 }
 
