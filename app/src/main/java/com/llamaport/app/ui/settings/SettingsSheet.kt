@@ -79,8 +79,10 @@ import com.llamaport.app.ui.components.ObsidianSlider
 import com.llamaport.app.ui.components.ObsidianSwitch
 import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.glass.GlassLightMode
 import com.llamaport.app.ui.glass.GlassPreset
 import com.llamaport.app.ui.glass.GlassSettings
+import com.llamaport.app.ui.glass.RimMode
 import com.llamaport.app.ui.glass.LiquidBackdropHost
 import com.llamaport.app.ui.glass.LocalGlassSettings
 import com.llamaport.app.ui.glass.liquidGlass
@@ -1458,15 +1460,73 @@ private fun GlassClaritySection(
         Spacer(Modifier.height(10.dp))
         SettingsSlider(
             label = "Блик",
-            value = glass.specularStrength * 100f,
+            value = glass.rimStrength * 100f,
             range = 0f..200f,
             enabled = glass.enabled,
             display = { "${it.roundToInt()}%" },
             parse = { text -> text.trim().removeSuffix("%").toFloatOrNull()?.coerceIn(0f, 200f) },
             onValueChange = { pct ->
-                onUpdateGlass { it.copy(specularStrength = roundTo(pct / 100f, 100)) }
+                onUpdateGlass {
+                    it.copy(
+                        preset = GlassPreset.Custom,
+                        rimStrength = roundTo(pct / 100f, 100),
+                    )
+                }
             },
         )
+
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Кромка",
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.textPrimary,
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            RimMode.entries.forEach { mode ->
+                ObsidianChip(
+                    text = rimModeLabel(mode),
+                    selected = glass.rimMode == mode,
+                    enabled = glass.enabled,
+                    onClick = { onUpdateGlass { it.copy(rimMode = mode) } },
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SwitchRow(
+            label = "Свет от наклона",
+            description = "Датчик гравитации двигает блик по кромке",
+            checked = glass.lightMode == GlassLightMode.Sensor,
+            enabled = glass.enabled,
+            onChange = { checked ->
+                onUpdateGlass {
+                    it.copy(lightMode = if (checked) GlassLightMode.Sensor else GlassLightMode.Fixed)
+                }
+            },
+        )
+        if (glass.lightMode == GlassLightMode.Fixed) {
+            Spacer(Modifier.height(10.dp))
+            SettingsSlider(
+                label = "Угол света",
+                value = glass.lightAngleDeg,
+                range = -180f..180f,
+                enabled = glass.enabled,
+                display = { "${it.roundToInt()}°" },
+                parse = { text -> text.trim().removeSuffix("°").toFloatOrNull()?.coerceIn(-180f, 180f) },
+                onValueChange = { value ->
+                    onUpdateGlass {
+                        it.copy(
+                            preset = GlassPreset.Custom,
+                            lightAngleDeg = value.roundToInt().toFloat(),
+                        )
+                    }
+                },
+            )
+        }
 
         Spacer(Modifier.height(10.dp))
         Hairline()
@@ -1572,15 +1632,6 @@ private fun GlassClaritySection(
                         onUpdateGlass { it.copy(interactiveHighlight = checked) }
                     },
                 )
-                SwitchRow(
-                    label = "Блики от наклона",
-                    description = "Датчик гравитации",
-                    checked = glass.sensorHighlight,
-                    enabled = glass.enabled,
-                    onChange = { checked ->
-                        onUpdateGlass { it.copy(sensorHighlight = checked) }
-                    },
-                )
                 ObsidianButton(
                     text = "Сбросить настройки стекла",
                     onClick = { onUpdateGlass { GlassSettings.Default } },
@@ -1656,4 +1707,11 @@ private fun memoryNeedMb(state: UiState, contextSize: Int): Long {
         estimate.kvBytes
     }
     return (estimate.fileBytes + kv + state.mmprojBytes) / MB + 300L
+}
+
+private fun rimModeLabel(mode: RimMode): String = when (mode) {
+    RimMode.Crescents -> "Серпы"
+    RimMode.Even -> "Ровная"
+    RimMode.Outline -> "Контур"
+    RimMode.Off -> "Нет"
 }

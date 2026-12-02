@@ -148,7 +148,9 @@ fun ProvideLiquidBackdrop(
     content: @Composable (backdropModifier: Modifier, dialogOverlay: @Composable () -> Unit) -> Unit,
 ) {
     val settings = LocalGlassSettings.current
-    val lightDir by rememberGlassLightDirection(settings.enabled && settings.sensorHighlight)
+    val lightDir by rememberGlassLightDirection(
+        settings.enabled && settings.lightMode == GlassLightMode.Sensor,
+    )
     val backdropLayer = rememberGraphicsLayer().apply { clip = true }
     val blurredLayer = rememberGraphicsLayer().apply {
         clip = true
@@ -369,9 +371,7 @@ private class LiquidGlassNode(
     private val kyantCache by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) KyantEffectCache() else null
     }
-    private val highlightCache by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) KyantHighlightCache() else null
-    }
+    private val rimRenderer = GlassRimRenderer()
     private val interactiveShader by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             KyantShaders.compileOrNull(KyantShaders.INTERACTIVE_GLOW_AGSL)
@@ -434,6 +434,27 @@ private class LiquidGlassNode(
         val reducedMotion = currentValueOf(LocalReducedMotion)
 
         val outline = shape.createOutline(size, layoutDirection, this)
+        val cornerRadii = outlineToCornerRadii(outline, size.width, size.height)
+        val rimRadii = floatArrayOf(
+            cornerRadii.tl, cornerRadii.tl,
+            cornerRadii.tr, cornerRadii.tr,
+            cornerRadii.br, cornerRadii.br,
+            cornerRadii.bl, cornerRadii.bl,
+        )
+        // The rim comes from the ported exteraless renderer: crescents inside the
+        // edge, an optional ring outside, or an even stroke, all baked per geometry.
+        val rim = buildGlassRim(
+            palette = palette,
+            mode = settings.rimMode,
+            strength = settings.rimStrength,
+            lightAngleDeg = if (settings.lightMode == GlassLightMode.Sensor) {
+                rimLightAngleDegFromSensor(lightDir.angleRad)
+            } else {
+                settings.lightAngleDeg
+            },
+            density = density,
+            borderWidthPx = borderWidth.toPx(),
+        )
 
         if (!enabled || !settings.enabled) {
             drawOutline(outline = outline, color = fallbackColor ?: palette.card)
@@ -471,14 +492,13 @@ private class LiquidGlassNode(
                 alpha = if (palette.isDark) 0.84f else 0.88f,
             )
             drawOutline(outline = outline, color = fill)
+            rim?.let { rimRenderer.draw(this, 0f, 0f, size.width, size.height, rimRadii, it) }
             drawContent()
-            drawFallbackRim(outline, palette, settings.specularStrength, borderWidth.toPx())
             return
         }
 
         val w = size.width
         val h = size.height
-        val radii = outlineToCornerRadii(outline, w, h)
         val useSharedBlur = controller!!.blurredActive
         val padding = 4
         val recW = (ceil(w).toInt() + 2 * padding).coerceAtLeast(1)
@@ -506,7 +526,7 @@ private class LiquidGlassNode(
                 heightPx = h,
                 padding = padding,
                 blurRadiusPx = 0f,
-                radii = radii,
+                radii = cornerRadii,
                 geometry = geom,
                 depthEffect = settings.depthEffect,
                 dispersion = settings.dispersion,
@@ -518,7 +538,7 @@ private class LiquidGlassNode(
                 heightPx = h,
                 padding = padding,
                 blurRadiusPx = 0f,
-                radii = radii,
+                radii = cornerRadii,
                 geometry = geom,
                 depthEffect = settings.depthEffect,
                 dispersion = settings.dispersion,
@@ -608,41 +628,9 @@ private class LiquidGlassNode(
             }
         }
 
-        drawContent()
+        rim?.let { rimRenderer.draw(this, 0f, 0f, w, h, rimRadii, it) }
 
-        // Directional Kyant0 edge highlight stroke
-        val spec = settings.specularStrength.coerceIn(0f, 2f)
-        if (spec > 0.01f) {
-            val strokePx = (borderWidth.toPx() * 1.25f).coerceAtLeast(1f)
-            var drewShaderHighlight = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                highlightCache != null &&
-                !KyantShaders.shaderBroken
-            ) {
-                val hlAlpha = ((if (palette.isDark) 0.48f else 0.72f) * spec).coerceIn(0f, 0.95f)
-                val hlColor = palette.glassBorderBright.copy(alpha = hlAlpha)
-                val sh = highlightCache!!.shaderOrNull(
-                    widthPx = w,
-                    heightPx = h,
-                    radii = radii,
-                    color = hlColor,
-                    angleRad = lightDir.angleRad,
-                    falloff = settings.highlightFalloff,
-                )
-                if (sh != null) {
-                    drawOutline(
-                        outline = outline,
-                        brush = ShaderBrush(sh),
-                        style = Stroke(width = strokePx),
-                        blendMode = if (palette.isDark) BlendMode.Plus else DrawScope.DefaultBlendMode,
-                    )
-                    drewShaderHighlight = true
-                }
-            }
-            if (!drewShaderHighlight) {
-                drawFallbackRim(outline, palette, spec, borderWidth.toPx())
-            }
-        }
+        drawContent()
     }
 }
 
@@ -657,30 +645,3 @@ private fun outlineToCornerRadii(outline: Outline, width: Float, height: Float):
         is Outline.Rectangle -> CornerRadiiPx(0f, 0f, 0f, 0f)
         is Outline.Generic -> CornerRadiiPx.uniform(min(width, height) * 0.5f)
     }
-
-private fun DrawScope.drawFallbackRim(
-    outline: Outline,
-    palette: ObsidianPalette,
-    specularStrength: Float,
-    borderWidthPx: Float,
-) {
-    val brightAlpha = (if (palette.isDark) 0.34f else 0.72f) * specularStrength.coerceIn(0f, 2f)
-    val dimAlpha = if (palette.isDark) 0.40f else 0.55f
-    val bright = palette.glassBorderBright.copy(alpha = brightAlpha.coerceIn(0f, 0.92f))
-    val dim = palette.glassBorderDim.copy(alpha = dimAlpha)
-    val brush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0.0f to bright,
-            0.35f to dim,
-            0.68f to dim,
-            1.0f to bright.copy(alpha = (bright.alpha * 0.85f).coerceIn(0f, 0.92f)),
-        ),
-        start = Offset.Zero,
-        end = Offset(size.width, size.height),
-    )
-    drawOutline(
-        outline = outline,
-        brush = brush,
-        style = Stroke(width = borderWidthPx),
-    )
-}

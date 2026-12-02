@@ -35,10 +35,13 @@ data class GlassSettings(
     val depthEffect: Float = clarityToDepthEffect(GlassPreset.Balanced.clarity),
     val dispersion: Float = clarityToDispersion(GlassPreset.Balanced.clarity),
     val tintAlpha: Float = clarityToTintAlpha(GlassPreset.Balanced.clarity),
-    val specularStrength: Float = 1.0f,
-    val highlightFalloff: Float = 1.0f,
+    /** Edge highlight strength; the rim is baked once per geometry and tinted per draw. */
+    val rimStrength: Float = 1.0f,
+    val rimMode: RimMode = RimMode.Crescents,
+    val lightMode: GlassLightMode = GlassLightMode.Fixed,
+    /** Degrees, 0 from straight above, positive towards the left. */
+    val lightAngleDeg: Float = 0f,
     val interactiveHighlight: Boolean = true,
-    val sensorHighlight: Boolean = false,
 ) {
     companion object {
         val Default = GlassSettings()
@@ -145,10 +148,16 @@ class GlassSettingsStore(context: Context) {
             depthEffect = prefs.getFloat("depth_effect", d.depthEffect).coerceIn(0f, 1f),
             dispersion = prefs.getFloat("dispersion", d.dispersion).coerceIn(0f, 1f),
             tintAlpha = prefs.getFloat("tint_alpha", d.tintAlpha).coerceIn(0.02f, 0.55f),
-            specularStrength = prefs.getFloat("specular", d.specularStrength).coerceIn(0f, 2f),
-            highlightFalloff = prefs.getFloat("highlight_falloff", d.highlightFalloff).coerceIn(0.3f, 3f),
+            // "specular" is the key the Kyant-era build wrote; keep reading it once.
+            rimStrength = prefs.getFloat("rim_strength", prefs.getFloat("specular", d.rimStrength)).coerceIn(0f, 2f),
+            rimMode = runCatching {
+                RimMode.valueOf(prefs.getString("rim_mode", d.rimMode.name) ?: d.rimMode.name)
+            }.getOrDefault(d.rimMode),
+            lightMode = runCatching {
+                GlassLightMode.valueOf(prefs.getString("light_mode", d.lightMode.name) ?: d.lightMode.name)
+            }.getOrDefault(d.lightMode),
+            lightAngleDeg = prefs.getFloat("light_angle", d.lightAngleDeg).coerceIn(-180f, 180f),
             interactiveHighlight = prefs.getBoolean("interactive_hl", d.interactiveHighlight),
-            sensorHighlight = prefs.getBoolean("sensor_hl", d.sensorHighlight),
         )
     }
 
@@ -163,10 +172,11 @@ class GlassSettingsStore(context: Context) {
             .putFloat("depth_effect", settings.depthEffect)
             .putFloat("dispersion", settings.dispersion)
             .putFloat("tint_alpha", settings.tintAlpha)
-            .putFloat("specular", settings.specularStrength)
-            .putFloat("highlight_falloff", settings.highlightFalloff)
+            .putFloat("rim_strength", settings.rimStrength)
+            .putString("rim_mode", settings.rimMode.name)
+            .putString("light_mode", settings.lightMode.name)
+            .putFloat("light_angle", settings.lightAngleDeg)
             .putBoolean("interactive_hl", settings.interactiveHighlight)
-            .putBoolean("sensor_hl", settings.sensorHighlight)
             .apply()
     }
 }

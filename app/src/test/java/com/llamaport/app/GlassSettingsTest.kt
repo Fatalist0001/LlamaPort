@@ -1,8 +1,10 @@
 package com.llamaport.app
 
 import com.llamaport.app.ui.glass.CornerRadiiPx
+import com.llamaport.app.ui.glass.GlassLightMode
 import com.llamaport.app.ui.glass.GlassPreset
 import com.llamaport.app.ui.glass.GlassSettings
+import com.llamaport.app.ui.glass.RimMode
 import com.llamaport.app.ui.glass.KyantEffectKey
 import com.llamaport.app.ui.glass.computeKyantLensGeometry
 import org.junit.Assert.assertEquals
@@ -39,18 +41,20 @@ class GlassSettingsTest {
     }
 
     @Test
-    fun presetsPreserveHighlightAndSensorToggles() {
+    fun presetsPreserveRimAndLightSettings() {
         val base = GlassSettings.Default.copy(
-            specularStrength = 1.6f,
-            highlightFalloff = 1.5f,
-            sensorHighlight = true,
+            rimStrength = 1.6f,
+            rimMode = RimMode.Outline,
+            lightMode = GlassLightMode.Sensor,
+            lightAngleDeg = 45f,
             interactiveHighlight = false,
         )
         val crystal = GlassSettings.fromPreset(GlassPreset.Crystal, base)
         assertEquals(GlassPreset.Crystal, crystal.preset)
-        assertEquals(1.6f, crystal.specularStrength, 0.001f)
-        assertEquals(1.5f, crystal.highlightFalloff, 0.001f)
-        assertEquals(true, crystal.sensorHighlight)
+        assertEquals(1.6f, crystal.rimStrength, 0.001f)
+        assertEquals(RimMode.Outline, crystal.rimMode)
+        assertEquals(GlassLightMode.Sensor, crystal.lightMode)
+        assertEquals(45f, crystal.lightAngleDeg, 0.001f)
         assertEquals(false, crystal.interactiveHighlight)
         assertEquals(0f, crystal.blurRadiusDp, 0.001f)
     }
