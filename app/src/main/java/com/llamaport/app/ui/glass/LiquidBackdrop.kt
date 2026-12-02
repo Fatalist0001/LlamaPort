@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -96,7 +97,8 @@ internal class LiquidBackdropController(
 }
 
 internal val LocalLiquidBackdrop = staticCompositionLocalOf<LiquidBackdropController?> { null }
-internal val LocalGlassLightDirection = staticCompositionLocalOf { LightDirection() }
+// Dynamic like the settings: the sensor moves the rim every few frames.
+internal val LocalGlassLightDirection = compositionLocalOf { LightDirection() }
 internal val LocalLiquidDialogHost = staticCompositionLocalOf<LiquidDialogHostState?> { null }
 
 /**

@@ -2,7 +2,7 @@ package com.llamaport.app.ui.glass
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import kotlin.math.abs
 import kotlin.math.pow
 
@@ -135,7 +135,10 @@ data class GlassSettings(
     }
 }
 
-val LocalGlassSettings = staticCompositionLocalOf { GlassSettings.Default }
+// Dynamic on purpose: the glass reads it in the draw phase, and a read of a
+// static local is not observed, so a slider or the on/off switch would not
+// redraw the surfaces that are already on screen.
+val LocalGlassSettings = compositionLocalOf { GlassSettings.Default }
 
 /**
  * Preferences of the glass. The schema moved to v3 when the optics became the
