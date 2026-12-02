@@ -3,6 +3,8 @@
 Android-порт [llama.cpp](https://github.com/ggml-org/llama.cpp) с графическим интерфейсом на Kotlin + Jetpack Compose.
 Модель (GGUF) работает полностью на телефоне, без интернета.
 
+Лицензия — **GNU GPLv3** (см. [`LICENSE`](LICENSE), сторонние компоненты — в [`NOTICE`](NOTICE)).
+
 ## Что внутри
 
 - `llama.cpp/` — исходники llama.cpp **b12129**; в репозиторий не входят, их нужно
@@ -311,3 +313,15 @@ adb shell "run-as com.llamaport.app cp /data/local/tmp/model.gguf files/models/"
   проигрывание аудио работают после минификации.
 - На LFM3 размышления часто пустые: модель сразу закрывает блок и отвечает;
   интерфейс корректно показывает такой ответ и умеет разворачивать непустой блок.
+
+## Лицензия
+
+LlamaPort распространяется под **GNU General Public License v3.0**; полный текст —
+в [`LICENSE`](LICENSE). Лицензия выбрана заранее, чтобы можно было переносить
+код из GPLv3-проектов (например, exteraless) без отдельных оговорок и чтобы
+условия распространения были явными для любого, кто возьмёт код.
+
+Сторонние компоненты и их лицензии перечислены в [`NOTICE`](NOTICE):
+llama.cpp (MIT), CPython 3.12 (PSF), AGSL-шейдеры по мотивам
+[Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) (Apache 2.0),
+AndroidX/Compose/Material 3 и Kotlin (Apache 2.0).

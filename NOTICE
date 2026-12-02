@@ -1,0 +1,33 @@
+LlamaPort
+Copyright (C) 2026 Fatalist0001
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.  See LICENSE for the full text.
+
+Third-party components
+======================
+
+llama.cpp (https://github.com/ggml-org/llama.cpp)
+    License: MIT
+    Used as: native inference engine, built locally into jniLibs (not vendored
+    in this repository).
+
+CPython 3.12 (https://www.python.org/)
+    License: Python Software Foundation License 2.0
+    Used as: bundled interpreter for the run_python tool; downloaded at build
+    time, not vendored in this repository.
+
+Kyant0/AndroidLiquidGlass (https://github.com/Kyant0/AndroidLiquidGlass)
+    License: Apache License 2.0
+    Used as: basis for the AGSL liquid-glass shaders (refraction, dispersion,
+    directional highlight) adapted in app/src/main/java/com/llamaport/app/ui/glass/KyantShaders.kt.
+
+AndroidX, Jetpack Compose, Material 3, Kotlin, kotlinx.coroutines
+    License: Apache License 2.0
+    Used as: application framework and UI toolkit (Maven dependencies).
+
+Robolectric (https://robolectric.org/)
+    License: MIT
+    Used as: JVM test runtime only, not shipped in the APK.
