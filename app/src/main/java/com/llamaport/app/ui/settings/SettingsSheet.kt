@@ -1656,6 +1656,35 @@ private fun GlassClaritySection(
                         }
                     },
                 )
+                Text(
+                    "Качество линзы",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textPrimary,
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(1, 2, 3).forEach { scale ->
+                        ObsidianChip(
+                            text = "${scale}x",
+                            selected = glass.lensDownsample == scale,
+                            enabled = glass.enabled,
+                            onClick = { onUpdateGlass { it.copy(lensDownsample = scale) } },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                SwitchRow(
+                    label = "Размытие всего экрана в диалогах",
+                    description = "Выключите, чтобы диалог размывал только свою полосу",
+                    checked = glass.fullScreenBlurInDialogs,
+                    enabled = glass.enabled,
+                    onChange = { checked ->
+                        onUpdateGlass { it.copy(fullScreenBlurInDialogs = checked) }
+                    },
+                )
                 SwitchRow(
                     label = "Интерактивный блик",
                     description = "Отклик стекла при нажатии",

@@ -112,6 +112,7 @@ internal data class LensKey(
     val widthQ: Int,
     val heightQ: Int,
     val padding: Int,
+    val downsample: Int,
     val radiiQ: IntArray,
     val thicknessQ: Int,
     val intensityQ: Int,
@@ -125,6 +126,7 @@ internal data class LensKey(
         return widthQ == other.widthQ &&
             heightQ == other.heightQ &&
             padding == other.padding &&
+            downsample == other.downsample &&
             thicknessQ == other.thicknessQ &&
             intensityQ == other.intensityQ &&
             iorQ == other.iorQ &&
@@ -137,6 +139,7 @@ internal data class LensKey(
         var result = widthQ
         result = 31 * result + heightQ
         result = 31 * result + padding
+        result = 31 * result + downsample
         result = 31 * result + radiiQ.contentHashCode()
         result = 31 * result + thicknessQ
         result = 31 * result + intensityQ
@@ -174,23 +177,27 @@ internal class LensEffectCache {
         ior: Float,
         tint: Color,
         saturation: Float,
+        downsample: Int,
     ): ComposeRenderEffect? {
         if (key == this.key && effect != null) return effect
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
 
         return try {
             val padding = key.padding.toFloat()
+            val scale = 1f / downsample.coerceAtLeast(1)
             val tintArgb = tint.toArgb()
             val alpha = android.graphics.Color.alpha(tintArgb) / 255f
             val red = android.graphics.Color.red(tintArgb) / 255f * alpha
             val green = android.graphics.Color.green(tintArgb) / 255f * alpha
             val blue = android.graphics.Color.blue(tintArgb) / 255f * alpha
 
-            shader.setFloatUniform("center", padding + widthPx / 2f, padding + heightPx / 2f)
-            shader.setFloatUniform("size", widthPx / 2f, heightPx / 2f)
+            // The shader works in the pixels of the recorded layer, which may be
+            // downsampled: every size is scaled together with it.
+            shader.setFloatUniform("center", (padding + widthPx / 2f) * scale, (padding + heightPx / 2f) * scale)
+            shader.setFloatUniform("size", widthPx / 2f * scale, heightPx / 2f * scale)
             // (bottom-right, top-right, bottom-left, top-left) as the shader reads them
-            shader.setFloatUniform("radius", radii.br, radii.tr, radii.bl, radii.tl)
-            shader.setFloatUniform("thickness", thicknessPx)
+            shader.setFloatUniform("radius", radii.br * scale, radii.tr * scale, radii.bl * scale, radii.tl * scale)
+            shader.setFloatUniform("thickness", thicknessPx * scale)
             shader.setFloatUniform("refract_index", ior)
             shader.setFloatUniform("refract_intensity", intensity)
             shader.setFloatUniform("foreground_color_premultiplied", red, green, blue, alpha)
@@ -244,10 +251,12 @@ internal fun lensKey(
     ior: Float,
     tint: Color,
     saturation: Float,
+    downsample: Int,
 ): LensKey = LensKey(
     widthQ = widthPx.roundToInt(),
     heightQ = heightPx.roundToInt(),
     padding = padding,
+    downsample = downsample,
     radiiQ = intArrayOf(
         (radii.tl * 4f).roundToInt(),
         (radii.tr * 4f).roundToInt(),

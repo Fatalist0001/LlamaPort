@@ -45,6 +45,10 @@ data class GlassSettings(
     /** Degrees, 0 from straight above, positive towards the left. */
     val lightAngleDeg: Float = 0f,
     val interactiveHighlight: Boolean = true,
+    /** Lens render scale: 1 = full resolution, 2-3 = cheaper, softer refraction band. */
+    val lensDownsample: Int = 2,
+    /** Full-screen blur while a dialog is open; off costs less and keeps the dialog local. */
+    val fullScreenBlurInDialogs: Boolean = true,
 ) {
     companion object {
         val Default = GlassSettings()
@@ -171,6 +175,8 @@ class GlassSettingsStore(context: Context) {
             }.getOrDefault(d.lightMode),
             lightAngleDeg = prefs.getFloat("light_angle", d.lightAngleDeg).coerceIn(-180f, 180f),
             interactiveHighlight = prefs.getBoolean("interactive_hl", d.interactiveHighlight),
+            lensDownsample = prefs.getInt("lens_ds", d.lensDownsample).coerceIn(1, 3),
+            fullScreenBlurInDialogs = prefs.getBoolean("dialog_full_blur", d.fullScreenBlurInDialogs),
         )
     }
 
@@ -192,6 +198,8 @@ class GlassSettingsStore(context: Context) {
             .putString("light_mode", settings.lightMode.name)
             .putFloat("light_angle", settings.lightAngleDeg)
             .putBoolean("interactive_hl", settings.interactiveHighlight)
+            .putInt("lens_ds", settings.lensDownsample)
+            .putBoolean("dialog_full_blur", settings.fullScreenBlurInDialogs)
             .apply()
     }
 }

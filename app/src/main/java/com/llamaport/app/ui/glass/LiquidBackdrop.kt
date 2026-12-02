@@ -182,7 +182,8 @@ fun ProvideLiquidBackdrop(
                     if (blurPx > 0.5f && blurCache != null) {
                         val bw = ceil(size.width * BLUR_DOWNSAMPLE).toInt().coerceAtLeast(1)
                         val bh = ceil(size.height * BLUR_DOWNSAMPLE).toInt().coerceAtLeast(1)
-                        val fullBlur = useFullScreenBlur || controller.fullScreenOverlayOpen || dialogHost.hasEntries
+                        val fullBlur = useFullScreenBlur ||
+                            ((controller.fullScreenOverlayOpen || dialogHost.hasEntries) && settings.fullScreenBlurInDialogs)
                         val topBandH = (160.dp.toPx() * BLUR_DOWNSAMPLE).coerceAtMost(bh.toFloat())
                         val botBandStart = (bh - 170.dp.toPx() * BLUR_DOWNSAMPLE).coerceAtLeast(0f)
                         blurredLayer.record(size = IntSize(bw, bh)) {
@@ -503,9 +504,14 @@ private class LiquidGlassNode(
         val w = size.width
         val h = size.height
         val useSharedBlur = controller!!.blurredActive
-        val padding = 4
+        val padding = ExteraLens.LENS_PADDING
+        // The lens records at a fraction of the element: it bends an already
+        // blurred backdrop, so the refraction band does not need full resolution.
+        val downsample = settings.lensDownsample.coerceIn(1, 3)
         val recW = (ceil(w).toInt() + 2 * padding).coerceAtLeast(1)
         val recH = (ceil(h).toInt() + 2 * padding).coerceAtLeast(1)
+        val lensRecW = (recW / downsample).coerceAtLeast(1)
+        val lensRecH = (recH / downsample).coerceAtLeast(1)
         val pressProgress = if (!reducedMotion && settings.interactiveHighlight) {
             pressState?.progress ?: 0f
         } else {
@@ -531,6 +537,7 @@ private class LiquidGlassNode(
                 ior = LENS_IOR,
                 tint = effectiveTint,
                 saturation = saturation,
+                downsample = downsample,
             )
             val effect = lensCache.getOrBuild(
                 key = key,
@@ -543,28 +550,41 @@ private class LiquidGlassNode(
                 ior = LENS_IOR,
                 tint = effectiveTint,
                 saturation = saturation,
+                downsample = downsample,
             )
             if (effect != null) {
-                layer!!.record(size = IntSize(recW, recH)) {
-                    clipRect(0f, 0f, recW.toFloat(), recH.toFloat()) {
-                        translate(left = padding - pos!!.x, top = padding - pos.y) {
-                            if (useSharedBlur) {
-                                scale(
-                                    scaleX = BLUR_UPSAMPLE,
-                                    scaleY = BLUR_UPSAMPLE,
-                                    pivot = Offset.Zero,
-                                ) {
-                                    drawLayer(controller.blurredLayer)
+                layer!!.record(size = IntSize(lensRecW, lensRecH)) {
+                    clipRect(0f, 0f, lensRecW.toFloat(), lensRecH.toFloat()) {
+                        scale(
+                            scaleX = 1f / downsample,
+                            scaleY = 1f / downsample,
+                            pivot = Offset.Zero,
+                        ) {
+                            translate(left = padding - pos!!.x, top = padding - pos.y) {
+                                if (useSharedBlur) {
+                                    scale(
+                                        scaleX = BLUR_UPSAMPLE,
+                                        scaleY = BLUR_UPSAMPLE,
+                                        pivot = Offset.Zero,
+                                    ) {
+                                        drawLayer(controller.blurredLayer)
+                                    }
+                                } else {
+                                    drawLayer(controller.backdropLayer)
                                 }
-                            } else {
-                                drawLayer(controller.backdropLayer)
                             }
                         }
                     }
                 }
                 layer.renderEffect = effect
                 translate(left = -padding.toFloat(), top = -padding.toFloat()) {
-                    drawLayer(layer)
+                    scale(
+                        scaleX = downsample.toFloat(),
+                        scaleY = downsample.toFloat(),
+                        pivot = Offset.Zero,
+                    ) {
+                        drawLayer(layer)
+                    }
                 }
                 drewGpuBackdrop = true
             }
