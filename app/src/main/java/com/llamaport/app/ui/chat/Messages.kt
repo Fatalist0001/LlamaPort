@@ -69,6 +69,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -76,6 +80,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +104,7 @@ import com.llamaport.app.ui.components.ObsidianIconButton
 import com.llamaport.app.ui.components.ObsidianTag
 import com.llamaport.app.ui.components.SilverShimmerLine
 import com.llamaport.app.ui.components.StateDot
+import com.llamaport.app.ui.components.TopographyMotionState
 import com.llamaport.app.ui.glass.LiquidDialog
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.motion.disclosureEnter
@@ -156,9 +162,25 @@ internal fun MessageList(
     bottomPadding: Dp = 0.dp,
     autoFollow: MutableState<Boolean> = remember { mutableStateOf(true) },
     jumpTrigger: Int = 0,
+    topographyMotion: TopographyMotionState? = null,
 ) {
     val listState = rememberLazyListState()
     val sleepPhase = rememberHistorySleepPhase(listState)
+    val density = LocalDensity.current.density
+    val backgroundScroll = remember(topographyMotion, density) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                // Observe actual travel, including flings, without consuming any
+                // gesture. Overscroll at either end must not move the backdrop.
+                topographyMotion?.scrollBy(consumed.y / density)
+                return Offset.Zero
+            }
+        }
+    }
     // The message list is captured by long-lived effects (the live-token
     // collector never restarts). Reading a stale snapshot here was the cause of
     // a long chat snapping to a message from the moment the effect started, so
@@ -265,7 +287,7 @@ internal fun MessageList(
     }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().nestedScroll(backgroundScroll),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,

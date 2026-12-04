@@ -9,7 +9,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,8 +21,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -124,6 +121,7 @@ import com.llamaport.app.ui.robot.RobotEvent
 import com.llamaport.app.ui.robot.RobotEventBus
 import com.llamaport.app.ui.sandbox.SandboxSheet
 import com.llamaport.app.ui.components.ObsidianBackground
+import com.llamaport.app.ui.components.TopographyMotionState
 import com.llamaport.app.ui.components.ObsidianButton
 import com.llamaport.app.ui.components.ObsidianButtonStyle
 import com.llamaport.app.ui.components.ObsidianDialogButton
@@ -342,6 +340,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
     val showTranscript = state.messages.isNotEmpty() && !legacyPhoneSessionActive
     val showHome = state.sessionsLoaded && (state.messages.isEmpty() || legacyPhoneSessionActive)
     val autoFollow = remember { mutableStateOf(true) }
+    val topographyMotion = remember(shownId) { TopographyMotionState() }
     var jumpTrigger by remember { mutableIntStateOf(0) }
 
     ProvideLiquidBackdrop(useFullScreenBlur = showHome) { backdropModifier, dialogOverlay ->
@@ -403,7 +402,10 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                     // Layer 0 (recorded into shared backdropLayer): textured background, plus
                     // solid scrolling messages when a conversation is active.
                     Box(Modifier.fillMaxSize().then(backdropModifier)) {
-                        ObsidianBackground(Modifier.fillMaxSize()) {
+                        ObsidianBackground(
+                            modifier = Modifier.fillMaxSize(),
+                            motion = topographyMotion,
+                        ) {
                             if (showTranscript) {
                                 MessageList(
                                     messages = state.messages,
@@ -419,6 +421,7 @@ fun LlamaPortApp(viewModel: ChatViewModel) {
                                     bottomPadding = bottomPaddingDp,
                                     autoFollow = autoFollow,
                                     jumpTrigger = jumpTrigger,
+                                    topographyMotion = topographyMotion,
                                 )
                             }
                         }
@@ -1038,18 +1041,7 @@ private fun ChatInputBar(
 ) {
     val palette = ObsidianTheme.palette
     val glassEnabled = LocalGlassSettings.current.enabled
-    val reduced = LocalReducedMotion.current
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
     val fieldShape = RoundedCornerShape(24.dp)
-    val border by animateColorAsState(
-        targetValue = when {
-            focused -> palette.silver.copy(alpha = 0.55f)
-            else -> palette.hairline
-        },
-        animationSpec = if (reduced) snap() else tween(MotionTokens.Durations.MICRO),
-        label = "inputBorder",
-    )
 
     var completionTick by remember { mutableIntStateOf(0) }
     var wasGenerating by remember { mutableStateOf(state.generating) }
@@ -1118,13 +1110,6 @@ private fun ChatInputBar(
                             shape = fieldShape,
                             fallbackColor = palette.card,
                         )
-                        .then(
-                            if (focused) {
-                                Modifier.border(1.dp, border, fieldShape)
-                            } else {
-                                Modifier
-                            },
-                        )
                         .clip(fieldShape)
                         .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.Bottom,
@@ -1157,7 +1142,6 @@ private fun ChatInputBar(
                         ),
                         maxLines = 5,
                         cursorBrush = SolidColor(palette.silver),
-                        interactionSource = interaction,
                         decorationBox = { inner ->
                             Box {
                                 if (state.input.isEmpty()) {

@@ -65,25 +65,17 @@ import com.llamaport.app.ui.theme.EyebrowStyle
 import com.llamaport.app.ui.theme.ObsidianTheme
 import com.llamaport.app.ui.theme.PillShape
 
-/**
- * Base canvas behind every screen: flat black in the dark theme, the palette
- * background in the light one. The Liquid Glass backdrop captures whatever is
- * painted here, so an empty canvas keeps the capture cheap and lets the glass
- * surfaces carry the depth on their own.
- */
+/** Topographic canvas, drifting only with consumed message scrolling. */
 @Composable
-fun ObsidianBackground(
+internal fun ObsidianBackground(
     modifier: Modifier = Modifier,
+    motion: TopographyMotionState? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    // Flat canvas: no glows, no contour plate. Anything painted here is re-blurred
-    // by the Liquid Glass backdrop every frame, so an empty background is both the
-    // cheapest and the most neutral base for the floating surfaces above it.
-    val palette = ObsidianTheme.palette
-    Box(
-        modifier = modifier.background(if (palette.isDark) Color.Black else palette.background),
-        content = content,
-    )
+    Box(modifier) {
+        TopographyCanvas(motion, Modifier.matchParentSize())
+        content()
+    }
 }
 
 /** 1 dp border line that separates surfaces without a visible box. */
