@@ -5,6 +5,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -13,21 +14,21 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.imageResource
 import com.llamaport.app.R
 import com.llamaport.app.ui.motion.LocalReducedMotion
 import com.llamaport.app.ui.theme.ObsidianTheme
-import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.max
-import kotlin.math.sin
 
-/** A full, seamless drift cycle takes this much actual message scrolling. */
+/** A full, seamless deformation cycle takes this much actual message scrolling. */
 private const val SCROLL_CYCLE_DP = 12_000.0
 
 /** Scroll distance, never a clock: an opposite delta restores the same picture. */
@@ -45,7 +46,7 @@ internal class TopographyMotionState {
     }
 }
 
-/** One cached texture and an affine transform; no timers, paths or per-pixel noise. */
+/** Scroll-driven procedural contours, with a static texture on older renderers. */
 @Composable
 internal fun TopographyCanvas(
     motion: TopographyMotionState?,
@@ -53,6 +54,11 @@ internal fun TopographyCanvas(
 ) {
     val palette = ObsidianTheme.palette
     val reduced = LocalReducedMotion.current
+    val procedural = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) TopographyShader.createOrNull() else null
+    }
+    val background = (if (palette.isDark) Color.Black else palette.background).toArgb()
+    val contour = (if (palette.isDark) Color.White else palette.textSecondary).toArgb()
     val bitmap = ImageBitmap.imageResource(R.drawable.obsidian_topography).asAndroidBitmap()
     val shader = remember(bitmap) { BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
     val matrix = remember { Matrix() }
@@ -72,17 +78,19 @@ internal fun TopographyCanvas(
         }
     }
     Canvas(modifier.graphicsLayer()) {
-        // This is the only observation of scroll phase: no list recomposition.
-        val phase = if (reduced) 0f else motion?.phase ?: 0f
-        val wave = sin(phase * 2.0 * PI).toFloat()
-        val scale = max(size.width / bitmap.width, size.height / bitmap.height)
-        matrix.setScale(scale, scale)
-        // Keep the tile's period fixed: scale/skew oscillation would change it
-        // at the phase wrap. Both axes now join smoothly after a full cycle.
-        matrix.postTranslate(12f * density * wave, phase * bitmap.height * scale)
-        shader.setLocalMatrix(matrix)
         drawIntoCanvas { canvas ->
-            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
+            val native = canvas.nativeCanvas
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && procedural != null && native.isHardwareAccelerated) {
+                // This is the only observation of scroll phase: no list recomposition.
+                val phase = if (reduced) 0f else motion?.phase ?: 0f
+                procedural.draw(native, size.width, size.height, density, phase, background, contour)
+            } else {
+                // AGSL needs API 33 and a hardware Canvas. Keep the fallback anchored.
+                val scale = max(size.width / bitmap.width, size.height / bitmap.height)
+                matrix.setScale(scale, scale)
+                shader.setLocalMatrix(matrix)
+                native.drawRect(0f, 0f, size.width, size.height, paint)
+            }
         }
     }
 }

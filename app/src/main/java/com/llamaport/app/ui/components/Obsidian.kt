@@ -65,7 +65,7 @@ import com.llamaport.app.ui.theme.EyebrowStyle
 import com.llamaport.app.ui.theme.ObsidianTheme
 import com.llamaport.app.ui.theme.PillShape
 
-/** Topographic canvas, drifting only with consumed message scrolling. */
+/** Topographic contours, deforming only with consumed message scrolling. */
 @Composable
 internal fun ObsidianBackground(
     modifier: Modifier = Modifier,

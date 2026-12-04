@@ -119,12 +119,14 @@ source, и без этого флага JaCoCo молча пропускает *
   - `motion/` — `MotionTokens` (все тайминги/кривые), `Reveal`, `Disclosure`,
     `AnimatedNumber`, reduced-motion;
   - `components/` — `Obsidian.kt` (кнопки, теги, `DisclosureChevron` и др.),
-    `SilverPulse`, `Progress`; `TopographyBackground.kt` — бесшовные контуры на
-    чёрном фоне (`drawable-nodpi/obsidian_topography.png`, генератор
-    `scripts/gen-topography.py`). `TopographyMotionState` получает только
-    фактически потреблённые дельты прокрутки из `MessageList`; фазу читает
-    только Canvas в draw. Таймера нет, обратная прокрутка обращает движение,
-    reduced motion фиксирует фон;
+    `SilverPulse`, `Progress`; `TopographyBackground.kt` + `TopographyShader.kt` —
+    на API 33+ AGSL строит контуры по процедурному полю высот с локальной
+    деформацией: меняются изгиб и расстояние между линиями, координаты экрана
+    закреплены. На API 26–32/software Canvas — статичная текстура
+    `drawable-nodpi/obsidian_topography.png` (`scripts/gen-topography.py`).
+    `TopographyMotionState` получает только фактически потреблённые дельты
+    прокрутки из `MessageList`; фазу читает только Canvas в draw. Таймера нет,
+    обратная прокрутка обращает деформацию, reduced motion фиксирует фон;
   - `robot/` — `AsciiRobot` (пиксельный робот: сетка из AppIcons.Robot,
     тикер ~20 fps, каталог поз в `RobotPerformance`), `RobotStage` (сцена
     героя на домашнем экране), `RobotDemo` (скрытое демо, long-press).

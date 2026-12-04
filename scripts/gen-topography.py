@@ -2,9 +2,9 @@
 """Generate Obsidian's seamless topographic contour texture.
 
 Restores the original band-limited field and its domain warp, baking thin
-silver contours on opaque black. Periodic sampling and gradients let the app
-drift the tile in either direction without a seam. No noise or contours are
-computed at runtime.
+silver contours on opaque black. This is the static fallback for renderers
+without AGSL; API 33+ builds its deforming contours in TopographyShader.
+Periodic sampling and gradients keep repeated fallback tiles seamless.
 
 Run from the repository root: python3 scripts/gen-topography.py
 """
